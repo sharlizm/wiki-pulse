@@ -17,6 +17,9 @@ Urutan task:
   hitung_lonjakan           skor lonjakan per topik -> mart_lonjakan_hourly
         |
   bersihkan_file_mentah     hapus file .gz yang sudah diproses (hemat disk)
+        |
+  sinkron_cloud             kirim tabel hasil ke database cloud (Neon) untuk dashboard publik
+                            (dilewati kalau WIKI_CLOUD_DB_URL kosong)
 """
 
 import os
@@ -124,5 +127,12 @@ with DAG(
         python_callable=bersihkan_file_mentah,
     )
 
+    sinkron_cloud = BashOperator(
+        task_id="sinkron_cloud",
+        bash_command=f"python {SCRIPTS}/sinkron_cloud.py --jenis per_jam",
+        execution_timeout=timedelta(minutes=15),
+        retries=2,
+    )
+
     (siapkan_pool >> create_tables >> siapkan_peta_topik >> unduh_dan_cek_input >> pyspark_transform
-     >> upsert_warehouse >> hitung_lonjakan >> bersihkan)
+     >> upsert_warehouse >> hitung_lonjakan >> bersihkan >> sinkron_cloud)

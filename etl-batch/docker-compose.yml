@@ -29,6 +29,7 @@ x-airflow-common:
     - WIKI_MAKS_JAM_PER_RUN=3
     - WIKI_JAM_LOOKBACK=48
     - WIKI_TOP_N_ARTIKEL=500
+    - WIKI_CLOUD_DB_URL=${WIKI_CLOUD_DB_URL:-}
     # GANTI email di bawah dengan email salah satu anggota kelompok (diminta Wikimedia)
     - "WIKI_USER_AGENT=FP-BigData-Kelompok8-ITS/1.0 (tugas kuliah; sharliz.zafirah@gmail.com)"
 
@@ -125,6 +126,24 @@ services:
         condition: service_completed_successfully
       target-postgres:
         condition: service_healthy
+  dashboard:
+    build: ./dashboard
+    container_name: wiki-dashboard
+    restart: always
+    depends_on:
+      target-postgres:
+        condition: service_healthy
+    environment:
+      WIKI_PG_HOST: target-postgres
+      WIKI_PG_PORT: "5432"
+      WIKI_PG_DB: wiki_warehouse
+      WIKI_PG_USER: de_user
+      WIKI_PG_PASSWORD: password123
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app
+    mem_limit: 512m
 
 volumes:
   postgres_wiki_warehouse:

@@ -60,7 +60,7 @@ Folder `data/raw`, `data/lake`, dan `logs` akan dibuat otomatis saat pipeline be
 - **DBeaver** (opsional, untuk mengecek isi database).
 - Internet yang tidak memblokir `dumps.wikimedia.org` dan `id.wikipedia.org`. Kalau WiFi kampus memblokir, pakai hotspot HP.
 
-### Langkah 1 - Batasi RAM Docker
+### Langkah 1 - Batasi RAM Docker (penting untuk laptop 6 GB)
 
 Tanpa pembatas, Docker bisa memakan hampir semua RAM sampai Windows macet.
 
@@ -231,6 +231,54 @@ SELECT * FROM mart_feature_importance ORDER BY importance DESC;
 **Catatan:** tanggal Lebaran 2026-2027 di `spark_forecast.py` masih perkiraan, karena belum ada penetapan resmi. Silakan disesuaikan kalau sudah ada tanggal resminya.
 
 ---
+
+## Dashboard Streamlit (localhost:8501)
+
+Dashboard hanya membaca tabel di PostgreSQL, jadi tidak membebani Spark. Isinya dua halaman:
+
+- **Pantauan per jam**: artikel yang paling banyak dibaca jam ini, suasana tiap topik (Heboh, Ramai, Tenang, Sepi), grafik 48 jam, 10 artikel teratas, dan volume data yang diolah Spark.
+- **Perkiraan 7 hari**: perkiraan pembaca harian per topik, grafik histori + tebakan model saat diuji + perkiraan ke depan, rapor MAPE ketiga model, dan fitur yang paling berpengaruh.
+
+### Cara memasang
+
+1. Salin folder `etl-batch/dashboard` dari zip ke folder `etl-batch` di laptopmu. **Jangan timpa `docker-compose.yml` milikmu** (di situ ada emailmu).
+2. Buka `docker-compose.yml` di VS Code. Salin isi `dashboard/TEMPEL-KE-DOCKER-COMPOSE.txt` (mulai baris `  dashboard:`) ke bagian bawah `services:`, tepat setelah blok `airflow-scheduler` dan sebelum baris `volumes:` yang paling kiri. Pastikan `dashboard:` diawali 2 spasi, sejajar dengan `airflow-scheduler:`.
+3. Di terminal VS Code (folder `etl-batch`):
+   ```
+   docker compose config --quiet
+   docker compose up -d --build dashboard
+   ```
+   Perintah pertama mengecek YAML; kalau tidak muncul apa-apa berarti benar. Build pertama sekitar 1-3 menit.
+4. Buka http://localhost:8501.
+
+### Mengubah tampilan
+
+Folder `dashboard` di-mount ke container, jadi cukup edit `app.py` lalu simpan; halaman di browser akan memuat ulang sendiri. Tombol **Muat ulang data** di sidebar mengambil data terbaru (data juga diperbarui otomatis setiap 5 menit).
+
+### Kalau dashboard bermasalah
+
+- `docker compose logs dashboard --tail 50` untuk melihat error.
+- "Tidak bisa terhubung ke database": cek `docker compose ps`, pastikan `wiki-target-postgres` statusnya healthy.
+- Halaman perkiraan bilang hasil model belum ada: jalankan DAG `wiki_histori_forecast` dulu.
+- Status topik masih "Mengamati": wajar di hari-hari awal. Pembanding jam yang sama butuh data 3-7 hari, jadi biarkan Docker tetap menyala.
+
+## Dashboard publik (Streamlit Community Cloud + Neon)
+
+Pipeline tetap jalan di laptop. Setelah setiap run, task `sinkron_cloud` mengirim tabel hasil
+ke PostgreSQL gratis di Neon, dan dashboard di Streamlit Community Cloud membaca dari sana.
+Selama laptop menyala, dashboard publik ikut bertambah datanya setiap jam.
+
+```
+Laptop (Docker): Airflow -> PySpark -> Parquet + PostgreSQL lokal --sinkron_cloud--> Neon --> Streamlit Cloud (link publik)
+```
+
+- Yang dikirim hanya tabel yang dibaca dashboard: 72 jam terakhir untuk data per jam
+  (500 artikel teratas per jam + 5 teratas tiap topik), dan semua data harian + hasil model.
+- Alamat Neon disimpan di `etl-batch/.env` (laptop) dan di Settings > Secrets (Streamlit Cloud).
+  Keduanya tidak ikut ke GitHub.
+- Kalau `WIKI_CLOUD_DB_URL` kosong, `sinkron_cloud` dilewati, jadi teman yang hanya menjalankan
+  lokal tidak perlu akun Neon.
+- Saat laptop mati, dashboard publik tetap bisa dibuka, hanya datanya tidak bertambah.
 
 ## Kalau ada masalah
 

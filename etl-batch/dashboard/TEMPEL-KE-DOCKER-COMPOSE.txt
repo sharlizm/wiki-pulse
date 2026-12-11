@@ -1,0 +1,21 @@
+# Tempel blok di bawah ini ke docker-compose.yml, di bagian paling bawah "services:"
+# (sejajar dengan airflow-scheduler). Perhatikan jumlah spasi: "dashboard:" diawali 2 spasi.
+
+  dashboard:
+    build: ./dashboard
+    container_name: wiki-dashboard
+    restart: always
+    depends_on:
+      target-postgres:
+        condition: service_healthy
+    environment:
+      WIKI_PG_HOST: target-postgres
+      WIKI_PG_PORT: "5432"
+      WIKI_PG_DB: wiki_warehouse
+      WIKI_PG_USER: de_user
+      WIKI_PG_PASSWORD: password123
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app
+    mem_limit: 512m

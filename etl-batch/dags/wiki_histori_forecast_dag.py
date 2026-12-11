@@ -18,7 +18,8 @@ Urutan task:
   spark_forecast            walk-forward 8 minggu + prediksi 7 hari (MLlib)
         |
   simpan_hasil_model        staging -> mart_forecast_daily, mart_evaluasi_model,
-                            mart_feature_importance
+        |                   mart_feature_importance
+  sinkron_cloud             kirim hasil harian dan forecast ke database cloud (Neon)
 
 Jadwal: seminggu sekali (Senin dini hari WIB). Run pertama dijalankan manual (Trigger).
 """
@@ -95,5 +96,12 @@ with DAG(
         sql="upsert_forecast.sql",
     )
 
+    sinkron_cloud = BashOperator(
+        task_id="sinkron_cloud",
+        bash_command=f"python {SCRIPTS}/sinkron_cloud.py --jenis harian",
+        execution_timeout=timedelta(minutes=15),
+        retries=2,
+    )
+
     (siapkan_pool >> create_tables >> siapkan_peta_topik >> ambil_histori >> spark_histori_etl
-     >> upsert_harian >> spark_forecast >> simpan_hasil_model)
+     >> upsert_harian >> spark_forecast >> simpan_hasil_model >> sinkron_cloud)

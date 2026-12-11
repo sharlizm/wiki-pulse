@@ -1,0 +1,18 @@
+# Dipakai Streamlit Community Cloud (Cloud hanya membaca config.toml di root repo).
+# Isinya sama dengan etl-batch/dashboard/.streamlit/config.toml yang dipakai di laptop.
+[theme]
+base = "light"
+primaryColor = "#062A78"
+backgroundColor = "#EFF0F0"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#000741"
+font = "sans serif"
+
+[server]
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
