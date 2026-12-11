@@ -60,7 +60,7 @@ Folder `data/raw`, `data/lake`, dan `logs` akan dibuat otomatis saat pipeline be
 - **DBeaver** (opsional, untuk mengecek isi database).
 - Internet yang tidak memblokir `dumps.wikimedia.org` dan `id.wikipedia.org`. Kalau WiFi kampus memblokir, pakai hotspot HP.
 
-### Langkah 1 - Batasi RAM Docker (penting untuk laptop 6 GB)
+### Langkah 1 - Batasi RAM Docker
 
 Tanpa pembatas, Docker bisa memakan hampir semua RAM sampai Windows macet.
 
