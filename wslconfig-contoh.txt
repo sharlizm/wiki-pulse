@@ -1,0 +1,8 @@
+[wsl2]
+# Batas RAM untuk Docker (WSL2). Untuk laptop 6 GB pakai 4GB,
+# untuk laptop 8 GB boleh 5GB.
+memory=4GB
+# Jumlah core yang boleh dipakai Docker
+processors=2
+# Memori cadangan di disk kalau RAM penuh
+swap=2GB

@@ -1,0 +1,203 @@
+{
+  "_catatan": "Konfigurasi peta topik. Setiap topik punya kategori Wikipedia Indonesia sebagai akar (dicari sampai 'kedalaman' subkategori) dan pola judul (regex) sebagai cadangan untuk artikel baru yang belum masuk kategori. Urutan topik = prioritas: kalau satu artikel masuk beberapa topik, yang dipakai topik paling atas. Pola judul juga menangkap akhiran khas Wikipedia Indonesia, misalnya _(politikus) atau _(pemain_sepak_bola).",
+  "kedalaman_default": 1,
+  "maks_artikel_per_kategori": 10000,
+  "topik": [
+    {
+      "kode": "bencana",
+      "nama": "Bencana",
+      "kategori": [
+        {
+          "nama": "Bencana alam di Indonesia",
+          "kedalaman": 2
+        },
+        {
+          "nama": "Gempa bumi di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Banjir di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Gunung berapi di Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "(^(Gempa_bumi|Banjir|Tsunami|Letusan|Tanah_longsor|Longsor|Kebakaran_hutan|Angin_puting_beliung|Siklon_tropis|Badan_Nasional_Penanggulangan_Bencana)|_\\((gunung_berapi|bencana)\\)$)"
+    },
+    {
+      "kode": "kesehatan",
+      "nama": "Kesehatan",
+      "kategori": [
+        {
+          "nama": "Penyakit",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Penyakit menular",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Kesehatan di Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "(^(Penyakit_|Demam_|Virus_|Vaksin|Kanker_|Diabetes|COVID-19|Influenza|Tuberkulosis|Kementerian_Kesehatan)|_\\((penyakit|obat|virus)\\)$)"
+    },
+    {
+      "kode": "politik",
+      "nama": "Politik",
+      "kategori": [
+        {
+          "nama": "Politik Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Partai politik di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Pemilihan umum di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Politikus Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "(^(Pemilihan_umum_|Pemilihan_Umum_|Pilkada|Partai_|Presiden_Indonesia|Wakil_Presiden_Indonesia|Dewan_Perwakilan_Rakyat|Kabinet_)|_\\((politikus|politisi|politikus_Indonesia)\\)$)"
+    },
+    {
+      "kode": "hukum_kriminal",
+      "nama": "Hukum & Kriminal",
+      "kategori": [
+        {
+          "nama": "Kepolisian Negara Republik Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Kepala Kepolisian Negara Republik Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Kejahatan di Indonesia",
+          "kedalaman": 2
+        },
+        {
+          "nama": "Pembunuhan di Indonesia",
+          "kedalaman": 2
+        },
+        {
+          "nama": "Korupsi di Indonesia",
+          "kedalaman": 2
+        },
+        {
+          "nama": "Terorisme di Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "(^(Pembunuhan_|Kasus_|Penembakan_|Pengeboman_|Penganiayaan_|Penculikan_|Pemerkosaan_|Korupsi_|Kerusuhan_|Kepolisian_|Kepala_Kepolisian_|Komisi_Pemberantasan_Korupsi|Kejaksaan_|Mahkamah_Agung|Mahkamah_Konstitusi)|_\\((polisi|perwira_polisi|terdakwa|penjahat|pembunuh)\\)$)"
+    },
+    {
+      "kode": "ekonomi",
+      "nama": "Ekonomi",
+      "kategori": [
+        {
+          "nama": "Ekonomi Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Bank di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Perusahaan Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "(^(Rupiah|Inflasi|Bursa_Efek|Indeks_Harga_Saham|Pajak_|Bank_Indonesia|Produk_domestik_bruto|Upah_minimum)|_\\((perusahaan|bank)\\)$|_Tbk\\.?$)"
+    },
+    {
+      "kode": "olahraga",
+      "nama": "Olahraga",
+      "kategori": [
+        {
+          "nama": "Olahraga di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Sepak bola di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Tim nasional sepak bola Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Pemain sepak bola Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Pemain bulu tangkis Indonesia",
+          "kedalaman": 2
+        }
+      ],
+      "pola_judul": "(^(Liga_|Piala_|Kejuaraan_|Tim_nasional_|Olimpiade|Pesta_Olahraga|SEA_Games|Asian_Games|MotoGP|Formula_1|FC_|Persija|Persib|Persebaya|Arema|PSM_|PSS_|Bali_United|Borneo_FC)|_\\((pemain_sepak_bola|pesepak_bola|pebulu_tangkis|pemain_bulu_tangkis|atlet|petinju|pembalap)\\)$|_F\\.?C\\.?$)"
+    },
+    {
+      "kode": "transportasi_liburan",
+      "nama": "Transportasi & Liburan",
+      "kategori": [
+        {
+          "nama": "Transportasi di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Bandar udara di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Stasiun kereta api di Indonesia",
+          "kedalaman": 2
+        },
+        {
+          "nama": "Pariwisata di Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Hari libur di Indonesia",
+          "kedalaman": 1
+        }
+      ],
+      "pola_judul": "^(Bandar_Udara_|Stasiun_|Jalan_Tol_|Pelabuhan_|Kereta_|KRL_|MRT_|LRT_|Natal|Tahun_Baru|Idulfitri|Mudik)"
+    },
+    {
+      "kode": "hiburan",
+      "nama": "Hiburan",
+      "kategori": [
+        {
+          "nama": "Film Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Sinetron Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Penyanyi Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Pemeran Indonesia",
+          "kedalaman": 1
+        },
+        {
+          "nama": "Seri televisi Korea Selatan",
+          "kedalaman": 2
+        }
+      ],
+      "pola_judul": "_\\((film|film_\\d{4}|serial_televisi|seri_televisi|drama|lagu|album|grup_musik|penyanyi|aktor|aktris|pemeran|rapper|komedian|anime|manga|seri_animasi|serial_animasi|acara_televisi|sinetron|webtoon|band)\\)$"
+    }
+  ]
+}

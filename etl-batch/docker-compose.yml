@@ -1,0 +1,131 @@
+# ==============================================================================
+# INFRASTRUKTUR PIPELINE BATCH: WIKI PULSE INDONESIA (DOCKER COMPOSE)
+# Berdasarkan template Praktikum ETL Batch (asdos) dan repo metropolia kelompok.
+# ==============================================================================
+
+# Blok template bersama untuk semua container Airflow (YAML anchor)
+x-airflow-common:
+  &airflow-common # Image dari praktikum: Airflow 2.8.1 + Java 17 + PySpark 3.5.0 + driver PostgreSQL
+  image: iqdamshidqi/airflow-pyspark:2.8.1
+
+  environment:
+    - AIRFLOW__CORE__LOAD_EXAMPLES=False
+    - AIRFLOW__CORE__DEFAULT_TIMEZONE=Asia/Jakarta
+    # LocalExecutor: task jalan langsung di scheduler, tanpa Redis/Celery (hemat RAM)
+    - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+    - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@airflow-meta-db/airflow
+    # Kunci bersama supaya Webserver bisa membaca log yang dibuat Scheduler
+    - AIRFLOW__WEBSERVER__SECRET_KEY=wiki_pulse_kelompok8_2026
+    # --- Penghemat RAM untuk laptop 6-8 GB ---
+    # Webserver cukup 1 worker (default 4, masing-masing makan memori)
+    - AIRFLOW__WEBSERVER__WORKERS=1
+    # Maksimal 2 task berjalan bersamaan
+    - AIRFLOW__CORE__PARALLELISM=2
+    # Koneksi ke database target, otomatis terdaftar sebagai 'postgres_wiki_conn'
+    # (tidak perlu dibuat manual di Admin -> Connections)
+    - AIRFLOW_CONN_POSTGRES_WIKI_CONN=postgresql://de_user:password123@target-postgres:5432/wiki_warehouse
+    # --- Pengaturan script pipeline (dibaca scripts/wiki_common.py) ---
+    - SPARK_DRIVER_MEMORY=1g
+    - WIKI_MAKS_JAM_PER_RUN=3
+    - WIKI_JAM_LOOKBACK=48
+    - WIKI_TOP_N_ARTIKEL=500
+    # GANTI email di bawah dengan email salah satu anggota kelompok (diminta Wikimedia)
+    - "WIKI_USER_AGENT=FP-BigData-Kelompok8-ITS/1.0 (tugas kuliah; sharliz.zafirah@gmail.com)"
+
+  # Bind mount dua arah: edit di VS Code langsung terbaca di container
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/scripts
+    - ./data:/opt/airflow/data
+    - ./sql:/opt/airflow/sql
+    - ./logs:/opt/airflow/logs
+
+  depends_on:
+    airflow-meta-db:
+      condition: service_healthy
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. DATABASE TARGET (Data Warehouse Mini)
+  # ----------------------------------------------------------------------------
+  target-postgres:
+    image: postgres:15-alpine
+    container_name: wiki-target-postgres
+    environment:
+      POSTGRES_USER: de_user
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: wiki_warehouse
+    # DBeaver / Streamlit di laptop konek ke localhost:5433
+    # (antar-container tetap memakai target-postgres:5432)
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./sql/init_wiki.sql:/docker-entrypoint-initdb.d/init.sql
+      - postgres_wiki_warehouse:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "de_user", "-d", "wiki_warehouse"]
+      interval: 5s
+      retries: 10
+
+  # ----------------------------------------------------------------------------
+  # 2. DATABASE METADATA INTERNAL AIRFLOW
+  # ----------------------------------------------------------------------------
+  airflow-meta-db:
+    image: postgres:15-alpine
+    container_name: wiki-airflow-meta-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_metadata:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+
+  # ----------------------------------------------------------------------------
+  # 3. INISIALISASI AIRFLOW (jalan 1 kali di awal)
+  # ----------------------------------------------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    container_name: wiki-airflow-init
+    # Bentuk list supaya tidak rusak karena format akhir baris Windows (CRLF)
+    command:
+      - bash
+      - -c
+      - "airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com"
+
+  # ----------------------------------------------------------------------------
+  # 4. WEBSERVER AIRFLOW -> http://localhost:8081
+  # ----------------------------------------------------------------------------
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: wiki-airflow-webserver
+    command: airflow webserver
+    ports:
+      - "8081:8080"
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------------------
+  # 5. SCHEDULER AIRFLOW (menjalankan task, termasuk PySpark)
+  # ----------------------------------------------------------------------------
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: wiki-airflow-scheduler
+    command: airflow scheduler
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      target-postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_wiki_warehouse:
+  airflow_metadata:
