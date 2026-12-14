@@ -1,339 +1,369 @@
-# Wiki Pulse Indonesia - Pipeline Batch (FP Big Data Kelompok 8)
+# Wiki Pulse Indonesia
 
-Pipeline ETL batch yang **setiap jam** mengambil data pageviews asli dari Wikimedia, menyaring Wikipedia Indonesia, memetakan artikel ke topik, lalu mendeteksi topik yang sedang melonjak.
+**Wiki Pulse Indonesia** merupakan sistem pemantauan dan peramalan perhatian publik berbasis data pageviews Wikipedia. Sistem ini mengolah data kunjungan Wikipedia bahasa Indonesia untuk mengidentifikasi perubahan pola perhatian terhadap berbagai topik, mendeteksi peningkatan aktivitas yang tidak biasa, serta memperkirakan jumlah kunjungan pada periode mendatang.
 
-Struktur dan cara kerjanya mengikuti **Praktikum ETL Batch (Notion asdos)** dan repo `metropolia`: Docker Compose + Airflow + PySpark + PostgreSQL (staging → fact → mart).
+Pemrosesan data dilakukan secara berkala menggunakan Apache Airflow dan PySpark, dengan PostgreSQL sebagai data warehouse dan Apache Parquet sebagai media penyimpanan data. Hasil pengolahan disajikan melalui dashboard interaktif berbasis Streamlit.
 
+## Gambaran Umum
+
+Wiki Pulse dirancang untuk mengamati dinamika perhatian publik melalui aktivitas pembacaan artikel Wikipedia bahasa Indonesia. Sistem menggunakan jumlah pageviews sebagai indikator aktivitas pembacaan, bukan sebagai ukuran jumlah pembaca unik atau representasi langsung opini publik.
+
+Analisis dilakukan terhadap delapan kelompok topik:
+
+- Bencana
+- Kesehatan
+- Politik
+- Hukum dan Kriminalitas
+- Ekonomi
+- Olahraga
+- Transportasi dan Perjalanan
+- Hiburan
+
+Sistem mengintegrasikan tiga proses utama, yaitu pemantauan pageviews per jam, deteksi anomali, dan forecasting pageviews harian untuk tujuh hari ke depan.
+
+## Fitur Utama
+
+### 1. Pemantauan Perhatian per Jam
+
+Mengolah data pageviews Wikimedia untuk memantau aktivitas pembacaan artikel secara berkala.
+
+Fitur yang tersedia meliputi:
+- Pemantauan jumlah pageviews Wikipedia bahasa Indonesia.
+- Distribusi pageviews berdasarkan delapan topik.
+- Daftar artikel dengan jumlah pembaca tertinggi.
+- Visualisasi perubahan pageviews selama 48 jam terakhir.
+- Pemantauan volume data yang diproses oleh pipeline.
+
+### 2. Deteksi Lonjakan Perhatian
+
+Mengidentifikasi perubahan jumlah pageviews yang menyimpang dari pola historis suatu topik.
+
+Deteksi dilakukan dengan membandingkan pageviews aktual terhadap baseline historis menggunakan Z-score dan rasio peningkatan.
+
+Hasil deteksi dikelompokkan menjadi empat status:
+
+- **Heboh:** peningkatan perhatian yang sangat signifikan.
+- **Ramai:** peningkatan perhatian yang terdeteksi.
+- **Tenang:** aktivitas relatif stabil.
+- **Sepi:** aktivitas berada di bawah kondisi normal.
+
+### 3. Riwayat Lonjakan Perhatian
+
+Menyimpan dan menyajikan kejadian lonjakan perhatian yang terdeteksi dalam tujuh hari terakhir.
+
+Informasi yang ditampilkan meliputi:
+- Topik yang mengalami lonjakan.
+- Periode dimulainya dan berakhirnya kejadian.
+- Waktu puncak lonjakan.
+- Status lonjakan.
+- Rasio peningkatan tertinggi terhadap baseline.
+- Durasi kejadian berdasarkan catatan jam yang tersedia.
+
+Pengamatan dengan status lonjakan yang berurutan pada topik yang sama dikelompokkan menjadi satu kejadian untuk menghindari pencatatan berulang.
+
+### 4. Peramalan Perhatian Tujuh Hari
+
+Memperkirakan jumlah pageviews harian untuk setiap topik selama tujuh hari ke depan menggunakan model machine learning berbasis Apache Spark MLlib.
+
+Fitur ini menyediakan:
+- Grafik histori pageviews dan hasil forecasting.
+- Perbandingan performa tiga model.
+- Evaluasi menggunakan MAPE, MAE, dan RMSE.
+- Informasi fitur yang paling berpengaruh terhadap prediksi.
+
+### 5. Dashboard Interaktif
+
+Hasil pengolahan data disajikan melalui dua halaman utama:
+
+- **Pantauan per Jam:** menampilkan aktivitas pembacaan artikel, distribusi topik, status deteksi lonjakan, riwayat kejadian, dan peringkat artikel.
+- **Perkiraan 7 Hari:** menampilkan histori pageviews, hasil forecasting, perbandingan model, evaluasi performa, dan feature importance.
+
+Dashboard juga dilengkapi animasi pergerakan angka (*count-up animation*) pada indikator numerik untuk meningkatkan pengalaman visual pengguna.
+
+## Arsitektur Sistem
+
+Wiki Pulse menggunakan arsitektur ETL batch dengan Apache Airflow sebagai pengatur alur kerja, PySpark untuk pemrosesan data, Parquet sebagai media penyimpanan data hasil transformasi, dan PostgreSQL sebagai data warehouse.
+
+Alur sistem secara umum:
+
+```text
+Wikimedia Pageviews Dumps
+          |
+          v
+     Apache Airflow
+          |
+          v
+     Data Extraction
+          |
+          v
+       PySpark
+          |
+          +----------------------+
+          |                      |
+          v                      v
+    Parquet Data Lake       PostgreSQL
+                            Data Warehouse
+                                 |
+                    +------------+------------+
+                    |                         |
+                    v                         v
+             Anomaly Detection           Forecasting
+                    |                         |
+                    +------------+------------+
+                                 |
+                                 v
+                         Streamlit Dashboard
 ```
-dumps.wikimedia.org (file per jam, 35-65 MB, semua wiki)
-        │  Airflow DAG wiki_pageviews_hourly (@hourly)
-        ▼
-unduh_dan_cek_input ─► pyspark_transform ─► upsert_warehouse ─► hitung_lonjakan ─► bersihkan_file_mentah
-                            │                      │
-                            ▼                      ▼
-                 Parquet (data/lake)      PostgreSQL: fact_artikel_hourly,
-                 semua artikel idwiki     mart_topik_hourly, mart_lonjakan_hourly, etl_log
-```
 
----
+Untuk penyajian dashboard publik, data yang diperlukan disinkronkan dari PostgreSQL lokal ke Neon PostgreSQL, kemudian diakses melalui Streamlit Community Cloud.
 
-## Isi folder
+## Proses Pengolahan Data
 
-```
+### 1. ETL Pageviews per Jam
+
+Pipeline utama mengambil data dari Wikimedia Pageviews Dumps dan menjalankan tahapan berikut:
+
+1. **Extract:** mengunduh dan memvalidasi file pageviews per jam.
+2. **Transform:** menyaring artikel Wikipedia bahasa Indonesia, mengolah jumlah pageviews, dan memetakan artikel ke dalam kategori topik.
+3. **Load:** menyimpan data hasil transformasi ke Parquet dan PostgreSQL.
+4. **Deteksi Anomali:** menghitung baseline, Z-score, rasio peningkatan, dan status perhatian setiap topik.
+5. **Pembersihan:** menghapus file mentah yang telah selesai diproses sesuai konfigurasi pipeline.
+
+Proses ETL utama dijalankan secara otomatis setiap jam melalui Apache Airflow.
+
+### 2. Pemetaan Topik
+
+Artikel Wikipedia dikelompokkan berdasarkan informasi kategori Wikipedia dan pencocokan pola judul artikel.
+
+Konfigurasi kategori dan pola pencocokan disimpan dalam:
+
+`etl-batch/data/reference/topik.json`
+
+Hasil pemetaan digunakan untuk mengagregasikan pageviews pada tingkat topik.
+
+### 3. Pengolahan Data Historis
+
+Data historis pageviews harian diperoleh melalui Wikimedia Analytics API, mencakup periode sejak 1 Januari 2020 untuk artikel yang termasuk dalam pemetaan topik.
+
+Data pada tingkat artikel kemudian diagregasikan menjadi jumlah pageviews harian per topik dan disimpan dalam tabel `fact_topik_daily`.
+
+## Metodologi Forecasting
+
+Forecasting menggunakan Apache Spark MLlib dengan tiga model berikut:
+
+| Model | Deskripsi |
+|---|---|
+| Seasonal Naive | Menggunakan jumlah pageviews pada hari yang sama di minggu sebelumnya sebagai nilai prediksi. |
+| Linear Regression | Memodelkan hubungan antara fitur historis dan kalender secara linear. |
+| Gradient Boosted Trees (GBT) | Menggabungkan sejumlah decision tree untuk mempelajari pola prediksi secara bertahap. |
+
+### Fitur Prediktor
+
+Model menggunakan kombinasi fitur historis dan kalender, meliputi:
+
+- Lag pageviews 7, 14, 21, dan 28 hari.
+- Rata-rata pageviews selama tujuh hari.
+- Hari dalam minggu dan bulan.
+- Indikator akhir pekan.
+- Hari libur nasional.
+- Indikator Ramadan dan Lebaran.
+- Identitas topik.
+
+Target prediksi berupa perubahan logaritmik pageviews relatif terhadap rata-rata historis 28 hari. Pendekatan ini digunakan untuk menangani perbedaan skala pageviews antar-topik.
+
+### Evaluasi Model
+
+Evaluasi dilakukan menggunakan metode *walk-forward validation* dengan delapan periode pengujian mingguan. Pada setiap periode, model dilatih menggunakan data sebelum periode pengujian dan dievaluasi pada data setelahnya.
+
+Metrik evaluasi yang digunakan:
+
+| Metrik | Kegunaan |
+|---|---|
+| MAPE | Mengukur rata-rata kesalahan prediksi dalam persentase. |
+| MAE | Mengukur rata-rata selisih absolut antara nilai aktual dan prediksi. |
+| RMSE | Mengukur kesalahan prediksi dengan memberikan penalti lebih besar pada kesalahan ekstrem. |
+
+Model terpilih kemudian digunakan untuk menghasilkan prediksi pageviews selama tujuh hari ke depan untuk setiap topik.
+
+## Teknologi yang Digunakan
+
+| Komponen | Teknologi |
+|---|---|
+| Sumber Data | Wikimedia Pageviews Dumps dan Wikimedia Analytics API |
+| Orkestrasi Workflow | Apache Airflow |
+| Pemrosesan Data | Apache PySpark |
+| Penyimpanan Data Lake | Apache Parquet |
+| Data Warehouse | PostgreSQL |
+| Machine Learning | Apache Spark MLlib |
+| Dashboard | Streamlit |
+| Database Cloud | Neon PostgreSQL |
+| Deployment | Streamlit Community Cloud |
+| Containerization | Docker dan Docker Compose |
+
+## Struktur Direktori
+
+```text
 wiki-pulse/
-├── README.md                       ← panduan ini
-├── wslconfig-contoh.txt            ← contoh pembatas RAM Docker di Windows
+├── README.md
+├── wslconfig-contoh.txt
 └── etl-batch/
-    ├── docker-compose.yml          ← semua container (Airflow, PostgreSQL)
+    ├── docker-compose.yml
     ├── dags/
-    │   ├── wiki_pageviews_hourly_dag.py   ← DAG utama, jalan tiap jam
-    │   ├── wiki_peta_topik_dag.py         ← bangun ulang peta topik tiap minggu
-    │   ├── wiki_histori_forecast_dag.py   ← histori sejak 2020 + forecasting (mingguan)
-    │   └── wiki_airflow_util.py           ← antrian Spark (1 job dalam satu waktu)
+    │   ├── wiki_pageviews_hourly_dag.py
+    │   ├── wiki_peta_topik_dag.py
+    │   ├── wiki_histori_forecast_dag.py
+    │   └── wiki_airflow_util.py
     ├── scripts/
-    │   ├── wiki_common.py           ← pengaturan bersama (lokasi folder, URL, koneksi)
-    │   ├── unduh_pageviews.py       ← EXTRACT + cek input
-    │   ├── spark_pageviews_etl.py   ← TRANSFORM + LOAD dengan PySpark
-    │   ├── bangun_peta_topik.py     ← peta artikel → topik dari kategori Wikipedia
-    │   ├── ambil_histori.py         ← EXTRACT histori harian per artikel sejak 2020
-    │   ├── spark_histori_etl.py     ← histori per artikel → total per topik per hari
-    │   └── spark_forecast.py        ← model Spark MLlib + walk-forward + prediksi 7 hari
+    │   ├── wiki_common.py
+    │   ├── unduh_pageviews.py
+    │   ├── spark_pageviews_etl.py
+    │   ├── bangun_peta_topik.py
+    │   ├── ambil_histori.py
+    │   ├── spark_histori_etl.py
+    │   └── spark_forecast.py
     ├── sql/
-    │   ├── init_wiki.sql            ← struktur tabel warehouse
-    │   ├── upsert_hourly.sql        ← staging → fact & mart (tanpa duplikat)
-    │   ├── hitung_lonjakan.sql      ← skor lonjakan per topik
-    │   ├── upsert_daily.sql         ← staging → fact_topik_daily
-    │   └── upsert_forecast.sql      ← hasil model → mart forecast & evaluasi
-    └── data/
-        └── reference/topik.json     ← daftar topik, kategori, dan pola judul
+    │   ├── init_wiki.sql
+    │   ├── upsert_hourly.sql
+    │   ├── hitung_lonjakan.sql
+    │   ├── upsert_daily.sql
+    │   └── upsert_forecast.sql
+    └── dashboard/
+        ├── app.py
+        ├── Dockerfile
+        ├── requirements.txt
+        ├── secrets-contoh.toml
+        ├── .streamlit/
+        └── static/
 ```
 
-Folder `data/raw`, `data/lake`, dan `logs` akan dibuat otomatis saat pipeline berjalan.
+Direktori `data/raw`, `data/lake`, dan `logs` dibuat secara otomatis selama pipeline berjalan.
 
----
+## Instalasi dan Menjalankan Project
 
-## Langkah pemasangan (Windows + VS Code + Docker Desktop)
+### Persyaratan
 
-### Langkah 0 - Yang harus sudah ada
-- **Docker Desktop** sudah terpasang dan pernah menjalankan praktikum asdos.
-- **VS Code**.
-- **DBeaver** (opsional, untuk mengecek isi database).
-- Internet yang tidak memblokir `dumps.wikimedia.org` dan `id.wikipedia.org`. Kalau WiFi kampus memblokir, pakai hotspot HP.
+- Docker Desktop
+- Docker Compose
+- Visual Studio Code
+- Git
+- Koneksi internet
 
-### Langkah 1 - Batasi RAM Docker
+### 1. Clone Repository
 
-Tanpa pembatas, Docker bisa memakan hampir semua RAM sampai Windows macet.
-
-1. Tekan `Win + R`, ketik `%UserProfile%`, lalu Enter. Folder user kamu akan terbuka (misalnya `C:\Users\Sharliz`).
-2. Buat file baru bernama **`.wslconfig`** (diawali titik, tanpa `.txt` di belakangnya). Cara paling mudah: buka VS Code → File → New File → simpan di folder tadi dengan nama `.wslconfig`.
-3. Isi dengan isi file `wslconfig-contoh.txt`:
-   ```
-   [wsl2]
-   memory=4GB
-   processors=2
-   swap=2GB
-   ```
-4. Buka PowerShell, jalankan `wsl --shutdown`, lalu buka lagi Docker Desktop sampai statusnya hijau (Engine running).
-
-### Langkah 2 - Matikan project Docker lain
-
-Project ini memakai port **5433** (PostgreSQL) dan **8081** (Airflow), sama dengan repo `metropolia`. Kalau container metropolia masih menyala, matikan dulu:
+```bash
+git clone <repository-url>
+cd wiki-pulse/etl-batch
 ```
-cd path\ke\metropolia\etl-batch
-docker compose down
-```
-Atau lewat Docker Desktop: tab **Containers** → tombol **Stop** pada project lain.
 
-### Langkah 3 - Buka project di VS Code
+### 2. Konfigurasi Environment
 
-1. Ekstrak `wiki-pulse.zip`.
-2. VS Code → **File → Open Folder** → pilih folder `wiki-pulse/etl-batch`.
-3. Buka `docker-compose.yml`, cari baris `WIKI_USER_AGENT`, lalu ganti `ganti@email.com` dengan email salah satu anggota kelompok. Simpan.
-4. Buka terminal: **Terminal → New Terminal**.
+Sesuaikan nilai `WIKI_USER_AGENT` pada `docker-compose.yml` menggunakan alamat email kontak yang valid.
 
-### Langkah 4 - Nyalakan semua container
+Konfigurasikan variabel lingkungan dan kredensial database sesuai kebutuhan. Informasi sensitif disimpan secara lokal dan tidak disertakan dalam repository.
 
-```
+### 3. Menjalankan Container
+
+```bash
 docker compose up -d
 ```
-Pertama kali, Docker akan mengunduh image (beberapa menit, tergantung internet). Setelah selesai, cek statusnya:
-```
+
+Periksa status container:
+
+```bash
 docker compose ps
 ```
-Pastikan `wiki-airflow-webserver`, `wiki-airflow-scheduler`, dan `wiki-target-postgres` berstatus **Up** atau **running**. `wiki-airflow-init` boleh berstatus **Exited (0)**, karena memang hanya jalan sekali.
 
-### Langkah 5 - Jalankan pipeline dari Airflow
+Pastikan service Airflow dan PostgreSQL berjalan dengan baik.
 
-1. Buka browser: **http://localhost:8081**, lalu login dengan `admin` / `admin`.
-2. Cari DAG **`wiki_pageviews_hourly`**, klik sakelar di sebelah kiri namanya sampai **ON** (biru).
-3. Klik tombol **segitiga (Trigger DAG)** di kanan untuk menjalankannya sekarang.
-4. Klik nama DAG → tab **Graph**, lalu amati kotak-kotak task berubah warna.
+### 4. Menjalankan Pipeline
 
-Yang terjadi di run pertama:
-- `siapkan_peta_topik` memanggil API Wikipedia untuk membuat peta topik. **Run pertama ini bisa makan beberapa menit**; run berikutnya langsung lewat.
-- `unduh_dan_cek_input` mengunduh **3 file per jam terbaru** (sekitar 150 MB total).
-- `pyspark_transform` memproses ketiga file tersebut. Lama prosesnya tergantung laptop, perkiraanku beberapa menit.
+Buka Apache Airflow melalui:
 
-Setelah itu DAG berjalan otomatis setiap jam dan mengisi jam-jam yang terlewat (sampai 48 jam ke belakang, 3 file per run).
+`http://localhost:8081`
 
-Kalau mau, nyalakan juga DAG **`wiki_peta_topik_mingguan`** supaya peta topik diperbarui tiap minggu.
+Aktifkan dan jalankan DAG `wiki_pageviews_hourly` untuk memulai pemrosesan data per jam.
 
-**Arti warna task:**
-| Warna | Arti |
-| --- | --- |
-| Hijau tua | Sukses |
-| Merah muda (skipped) | Tidak ada file baru, jadi task dilewati. **Normal**, bukan error |
-| Kuning (up_for_retry) | Gagal sekali, akan dicoba ulang otomatis |
-| Merah | Gagal. Klik kotaknya → **Log** untuk melihat penyebabnya |
+Untuk pengolahan data historis dan forecasting, jalankan DAG `wiki_histori_forecast`.
 
-### Langkah 6 - Cek hasilnya di DBeaver
+### 5. Mengakses Dashboard
 
-Buat koneksi PostgreSQL baru:
-- Host: `localhost`
-- Port: `5433`
-- Database: `wiki_warehouse`
-- Username: `de_user`
-- Password: `password123`
+Buka dashboard melalui:
 
-Buka SQL Editor, lalu coba query berikut:
-```sql
--- Jam yang sudah diproses + besar datanya (bagus untuk slide "Volume")
-SELECT jam_utc + INTERVAL '7 hours' AS jam_wib, baris_total, baris_idwiki, views_idwiki
-FROM etl_log ORDER BY jam_utc DESC;
+`http://localhost:8501`
 
--- Views per topik per jam
-SELECT jam_wib, topik, views FROM mart_topik_hourly ORDER BY jam_utc DESC, views DESC;
+Dashboard membaca data hasil pengolahan dari PostgreSQL dan menyajikan informasi monitoring serta forecasting.
 
--- Status lonjakan terbaru
-SELECT jam_wib, topik, views, baseline, z_score, rasio, status
-FROM mart_lonjakan_hourly ORDER BY jam_utc DESC, z_score DESC NULLS LAST;
+## Deployment Dashboard Publik
 
--- 20 artikel teratas di jam terakhir
-SELECT * FROM v_top_artikel_terbaru LIMIT 20;
+Wiki Pulse mendukung deployment dashboard menggunakan Streamlit Community Cloud dengan Neon PostgreSQL sebagai database cloud.
+
+Alur integrasi:
+
+```text
+Laptop Lokal
+     |
+     v
+Apache Airflow
+     |
+     v
+PySpark Processing
+     |
+     v
+PostgreSQL Lokal
+     |
+     | Sinkronisasi Data
+     v
+Neon PostgreSQL
+     |
+     v
+Streamlit Community Cloud
 ```
-Status lonjakan akan bernilai `belum_cukup_data` sampai ada minimal 6 jam data pembanding. Itu wajar di awal.
 
-### Langkah 7 - Mematikan
+Pipeline lokal mengirimkan data yang diperlukan dashboard ke Neon PostgreSQL melalui proses sinkronisasi.
 
-```
-docker compose stop     # matikan sementara, data tetap aman
-docker compose up -d    # nyalakan lagi, pipeline melanjutkan jam yang terlewat
-docker compose down     # matikan dan hapus container (data di database TETAP aman)
-```
-Jangan pakai `docker compose down -v` kecuali memang mau **menghapus semua isi database**.
+Konfigurasi koneksi database menggunakan variabel:
+
+- `WIKI_CLOUD_DB_URL`: koneksi dari pipeline lokal ke Neon PostgreSQL.
+- `WIKI_DB_URL`: koneksi dari dashboard ke database yang digunakan.
+
+Pada deployment Streamlit Community Cloud, `WIKI_DB_URL` disimpan melalui pengaturan Secrets aplikasi. Kredensial database tidak boleh disimpan dalam repository publik.
+
+**Retensi data:** Konfigurasi sinkronisasi cloud saat ini mengirimkan data per jam untuk 72 jam terakhir. Untuk menampilkan arsip lonjakan dengan cakupan tujuh hari penuh pada dashboard publik, periode sinkronisasi data per jam perlu diperluas menjadi minimal 168 jam.
+
+## Skema Penyimpanan Data
+
+Penyimpanan data dibagi menjadi dua komponen utama:
+
+- **Parquet:** menyimpan data hasil pengolahan dalam format kolumnar pada data lake.
+- **PostgreSQL:** menyimpan data terstruktur untuk kebutuhan agregasi, deteksi anomali, evaluasi model, forecasting, dan dashboard.
+
+Tabel utama yang digunakan:
+
+| Tabel | Deskripsi |
+|---|---|
+| `fact_artikel_hourly` | Data pageviews artikel per jam. |
+| `mart_topik_hourly` | Agregasi pageviews per topik per jam. |
+| `mart_lonjakan_hourly` | Hasil deteksi anomali per topik per jam. |
+| `fact_topik_daily` | Histori pageviews harian per topik. |
+| `mart_forecast_daily` | Hasil prediksi historis dan forecasting. |
+| `mart_evaluasi_model` | Metrik evaluasi model forecasting. |
+| `mart_feature_importance` | Nilai kepentingan fitur pada model. |
+| `etl_log` | Catatan pemrosesan data ETL. |
+
+## Referensi
+
+- [Wikimedia Pageviews](https://wikitech.wikimedia.org/wiki/Analytics/AQS/Pageviews)
+- [Wikimedia Dumps](https://dumps.wikimedia.org/)
+- [Apache Airflow Documentation](https://airflow.apache.org/docs/)
+- [Apache Spark Documentation](https://spark.apache.org/docs/latest/)
+- [Streamlit Documentation](https://docs.streamlit.io/)
+- [Neon Documentation](https://neon.com/docs)
+
+## Lisensi dan Sumber Data
+
+Data pageviews diperoleh dari Wikimedia untuk keperluan analisis aktivitas pembacaan artikel. Penggunaan dan distribusi data mengikuti ketentuan serta kebijakan penggunaan data Wikimedia yang berlaku.
 
 ---
 
-## Tahap forecasting (DAG `wiki_histori_forecast`)
-
-DAG ini mengambil **histori views harian sejak 1 Januari 2020** untuk semua artikel di peta topik, menjumlahkannya per topik dengan Spark, lalu melatih model **Spark MLlib** untuk memprediksi **7 hari ke depan**.
-
-```
-ambil_histori ─► spark_histori_etl ─► upsert_harian ─► spark_forecast ─► simpan_hasil_model
- (Analytics API)   (Spark: per artikel      (fact_topik_daily)  (MLlib: walk-forward     (mart_forecast_daily,
-                    → per topik per hari)                         8 minggu + 7 hari)       mart_evaluasi_model, ...)
-```
-
-### Cara menjalankan
-
-1. Salin file-file baru ke folder project (timpa yang lama kalau namanya sama):
-   - `dags/`: `wiki_histori_forecast_dag.py`, `wiki_airflow_util.py`, `wiki_pageviews_hourly_dag.py`
-   - `scripts/`: `ambil_histori.py`, `spark_histori_etl.py`, `spark_forecast.py`, `wiki_common.py`
-   - `sql/`: `init_wiki.sql`, `upsert_daily.sql`, `upsert_forecast.sql`
-2. Tidak perlu restart Docker. Tunggu sekitar 30 detik sampai DAG baru muncul di Airflow.
-3. Nyalakan DAG **`wiki_histori_forecast`** (sakelar ON), lalu klik **▶ Trigger DAG**.
-4. **Run pertama lama**, karena task `ambil_histori` memanggil API untuk setiap artikel (sekitar 16 permintaan per detik). Perkiraan sisa waktu tercetak di **Log** task tersebut, misalnya:
-   ```
-   2,500/21,340 artikel | 1,240,118 baris di penuh-...-00004.tsv.gz | perkiraan sisa 24 menit
-   ```
-   Kalau laptop mati atau task gagal di tengah jalan, cukup **trigger lagi**. Artikel yang sudah diambil tidak diambil ulang.
-5. Setelah `ambil_histori` selesai, Spark mengolah histori (beberapa menit), lalu melatih model. Log task `spark_forecast` akan menampilkan tabel MAPE per topik dan fitur paling berpengaruh. Tabel ini bisa langsung di-screenshot untuk slide.
-6. Selanjutnya DAG berjalan otomatis **tiap Senin pukul 01.00 WIB**: menyegarkan 14 hari terakhir, lalu melatih ulang model.
-
-Selama run pertama, DAG per jam tetap berjalan. Job Spark keduanya otomatis **antre bergantian** (pool `spark_pool` berisi 1 slot), jadi RAM laptop tidak meledak.
-
-### Cek hasilnya di DBeaver
-
-```sql
--- Histori harian per topik (bahan training)
-SELECT topik, COUNT(*) AS hari, MIN(tanggal), MAX(tanggal), ROUND(AVG(views)) AS rata_harian
-FROM fact_topik_daily GROUP BY topik ORDER BY rata_harian DESC;
-
--- Evaluasi model (MAPE makin kecil makin bagus)
-SELECT topik, model, mape, rmse, terbaik
-FROM mart_evaluasi_model ORDER BY topik, mape;
-
--- Prediksi 7 hari ke depan dari model terbaik per topik
-SELECT f.tanggal, f.topik, f.model, ROUND(f.prediksi) AS prediksi
-FROM mart_forecast_daily f
-JOIN mart_evaluasi_model e ON e.topik = f.topik AND e.model = f.model AND e.terbaik
-WHERE f.jenis = 'masa_depan'
-ORDER BY f.topik, f.tanggal;
-
--- Fitur paling berpengaruh
-SELECT * FROM mart_feature_importance ORDER BY importance DESC;
-```
-
-### Penjelasan model (untuk slide dan tanya jawab)
-
-| Model | Cara kerja | Peran |
-| --- | --- | --- |
-| Seasonal naive | Prediksi = views di hari yang sama minggu lalu | Pembanding (baseline). Model lain harus lebih baik dari ini |
-| Linear Regression (MLlib) | Garis lurus dari fitur-fitur | Model sederhana |
-| Gradient Boosted Trees (MLlib) | Gabungan banyak pohon keputusan kecil, tiap pohon memperbaiki kesalahan pohon sebelumnya | Model utama |
-
-**Target model:** perubahan log(views) relatif terhadap rata-rata 28 hari terakhir. Skala topik sangat berbeda (topik `semua` jutaan views per hari, `bencana` ratusan), jadi dengan target relatif semua topik bisa dilatih dalam satu model dan model mempelajari **pola**, bukan skala.
-
-**Fitur:** views 7, 14, 21, 28 hari sebelumnya, rata-rata 7 hari, hari dalam seminggu, bulan, akhir pekan, libur nasional, Ramadan, Lebaran, dan topik. Semua lag minimal 7 hari, sehingga 7 hari ke depan bisa diprediksi sekaligus.
-
-**Evaluasi walk-forward:** model diuji 8 kali. Setiap kali, model dilatih hanya dengan data **sebelum** minggu uji, lalu diuji pada minggu itu. Cara ini meniru pemakaian nyata (memprediksi masa depan yang belum diketahui) dan menghindari kebocoran data.
-
-**Catatan:** tanggal Lebaran 2026-2027 di `spark_forecast.py` masih perkiraan, karena belum ada penetapan resmi. Silakan disesuaikan kalau sudah ada tanggal resminya.
-
----
-
-## Dashboard Streamlit (localhost:8501)
-
-Dashboard hanya membaca tabel di PostgreSQL, jadi tidak membebani Spark. Isinya dua halaman:
-
-- **Pantauan per jam**: artikel yang paling banyak dibaca jam ini, suasana tiap topik (Heboh, Ramai, Tenang, Sepi), grafik 48 jam, 10 artikel teratas, dan volume data yang diolah Spark.
-- **Perkiraan 7 hari**: perkiraan pembaca harian per topik, grafik histori + tebakan model saat diuji + perkiraan ke depan, rapor MAPE ketiga model, dan fitur yang paling berpengaruh.
-
-### Cara memasang
-
-1. Salin folder `etl-batch/dashboard` dari zip ke folder `etl-batch` di laptopmu. **Jangan timpa `docker-compose.yml` milikmu** (di situ ada emailmu).
-2. Buka `docker-compose.yml` di VS Code. Salin isi `dashboard/TEMPEL-KE-DOCKER-COMPOSE.txt` (mulai baris `  dashboard:`) ke bagian bawah `services:`, tepat setelah blok `airflow-scheduler` dan sebelum baris `volumes:` yang paling kiri. Pastikan `dashboard:` diawali 2 spasi, sejajar dengan `airflow-scheduler:`.
-3. Di terminal VS Code (folder `etl-batch`):
-   ```
-   docker compose config --quiet
-   docker compose up -d --build dashboard
-   ```
-   Perintah pertama mengecek YAML; kalau tidak muncul apa-apa berarti benar. Build pertama sekitar 1-3 menit.
-4. Buka http://localhost:8501.
-
-### Mengubah tampilan
-
-Folder `dashboard` di-mount ke container, jadi cukup edit `app.py` lalu simpan; halaman di browser akan memuat ulang sendiri. Tombol **Muat ulang data** di sidebar mengambil data terbaru (data juga diperbarui otomatis setiap 5 menit).
-
-### Kalau dashboard bermasalah
-
-- `docker compose logs dashboard --tail 50` untuk melihat error.
-- "Tidak bisa terhubung ke database": cek `docker compose ps`, pastikan `wiki-target-postgres` statusnya healthy.
-- Halaman perkiraan bilang hasil model belum ada: jalankan DAG `wiki_histori_forecast` dulu.
-- Status topik masih "Mengamati": wajar di hari-hari awal. Pembanding jam yang sama butuh data 3-7 hari, jadi biarkan Docker tetap menyala.
-
-## Dashboard publik (Streamlit Community Cloud + Neon)
-
-Pipeline tetap jalan di laptop. Setelah setiap run, task `sinkron_cloud` mengirim tabel hasil
-ke PostgreSQL gratis di Neon, dan dashboard di Streamlit Community Cloud membaca dari sana.
-Selama laptop menyala, dashboard publik ikut bertambah datanya setiap jam.
-
-```
-Laptop (Docker): Airflow -> PySpark -> Parquet + PostgreSQL lokal --sinkron_cloud--> Neon --> Streamlit Cloud (link publik)
-```
-
-- Yang dikirim hanya tabel yang dibaca dashboard: 72 jam terakhir untuk data per jam
-  (500 artikel teratas per jam + 5 teratas tiap topik), dan semua data harian + hasil model.
-- Alamat Neon disimpan di `etl-batch/.env` (laptop) dan di Settings > Secrets (Streamlit Cloud).
-  Keduanya tidak ikut ke GitHub.
-- Kalau `WIKI_CLOUD_DB_URL` kosong, `sinkron_cloud` dilewati, jadi teman yang hanya menjalankan
-  lokal tidak perlu akun Neon.
-- Saat laptop mati, dashboard publik tetap bisa dibuka, hanya datanya tidak bertambah.
-
-## Kalau ada masalah
-
-| Gejala | Penyebab dan solusi |
-| --- | --- |
-| `port is already allocated` saat `docker compose up` | Port 5433 atau 8081 dipakai project lain. Matikan project itu (Langkah 2). |
-| Laptop sangat lambat / container restart terus | RAM kurang. Pastikan `.wslconfig` sudah dibuat, tutup Chrome dan aplikasi lain, lalu cek pemakaian RAM dengan `docker stats`. |
-| `pyspark_transform` gagal dengan `OutOfMemoryError` atau `Killed` | Turunkan beban: di `docker-compose.yml` ubah `WIKI_MAKS_JAM_PER_RUN=1`, lalu `docker compose up -d`. |
-| `pyspark_transform` gagal saat mengunduh `org.postgresql` | Spark perlu internet untuk mengunduh driver JDBC sekali di awal. Cek koneksi internet, lalu klik task → **Clear** untuk mengulang. |
-| `unduh_dan_cek_input` gagal dengan `403` atau koneksi ditolak | Jaringan memblokir Wikimedia, atau email di `WIKI_USER_AGENT` belum diganti. Coba hotspot HP. |
-| `siapkan_peta_topik` lama sekali | Normal di run pertama (memanggil API untuk banyak kategori). Lihat lognya: setiap kategori yang selesai akan tercetak. |
-| Ada `[PERINGATAN] Kategori tidak ditemukan` di log | Nama kategori di `topik.json` tidak ada di Wikipedia. Perbaiki namanya, hapus `data/reference/peta_topik.csv`, lalu trigger DAG lagi. |
-| `ambil_histori` gagal di tengah jalan | Klik task → **Clear**, atau trigger ulang DAG. Pengambilan dilanjutkan dari artikel yang belum diambil. |
-| `spark_histori_etl` atau `spark_forecast` gagal karena memori | Pastikan DAG lain tidak sedang menjalankan Spark (seharusnya sudah diatur pool). Kalau masih gagal, ubah `SPARK_DRIVER_MEMORY=1g` menjadi `1500m` di `docker-compose.yml` dan naikkan `memory` di `.wslconfig` ke `5GB` kalau RAM laptop memungkinkan. |
-| Perubahan kode tidak terbaca | Kode di `dags/` dan `scripts/` langsung terbaca tanpa restart. Untuk perubahan di `docker-compose.yml`, jalankan `docker compose up -d` lagi. |
-
-Untuk melihat log container secara langsung:
-```
-docker compose logs -f airflow-scheduler
-```
-
----
-
-## Menjalankan script secara manual (untuk debug)
-
-```
-docker compose exec airflow-scheduler python /opt/airflow/scripts/unduh_pageviews.py
-docker compose exec airflow-scheduler python /opt/airflow/scripts/spark_pageviews_etl.py
-docker compose exec airflow-scheduler python /opt/airflow/scripts/bangun_peta_topik.py
-```
-
----
-
-## Bahan menjawab dosen
-
-**Kenapa Parquet?** (dosen meminta 3 alasan di w9)
-1. **Kolumnar:** saat query hanya butuh kolom `views`, kolom lain tidak ikut dibaca, sehingga jauh lebih cepat.
-2. **Terkompresi:** ukurannya jauh lebih kecil daripada CSV untuk data yang sama.
-3. **Menyimpan tipe data dan bisa dipartisi:** data kita dipartisi per jam (`jam=2026121013`), jadi memproses ulang satu jam cukup mengganti satu partisi.
-
-**Kenapa PostgreSQL?**
-- Data hasil olahan berbentuk tabel terstruktur (jam × topik × views), cocok untuk SQL.
-- Mendukung **UPSERT** (`ON CONFLICT DO UPDATE`), sehingga pipeline aman dijalankan ulang tanpa duplikat.
-- Bisa langsung dibaca DBeaver dan dashboard; data mart berisi agregat saja, sesuai arahan dosen.
-
-**Kenapa tidak semua artikel masuk PostgreSQL?**
-Satu jam bisa berisi ratusan ribu artikel idwiki. Data lengkapnya disimpan di **Parquet (data lake)**, sedangkan PostgreSQL hanya menyimpan artikel bertopik + 500 artikel teratas per jam (yang dibutuhkan dashboard).
-
-**Bagaimana kalau file terlambat atau laptop mati?**
-File Wikimedia biasanya terbit sekitar 3 jam setelah jamnya, kadang lebih lama. Setiap run, pipeline mengecek `etl_log` dan mengunduh jam-jam yang belum diproses dalam 48 jam terakhir. Jadi data yang terlewat terisi sendiri.
-
----
-
-## Status pengujian
-
-- Pipeline per jam sudah **berjalan dengan data asli** di laptop kelompok (5-5,7 juta baris per jam), dan total views-nya sudah dicocokkan dengan API resmi Wikimedia.
-- Tahap forecasting diuji dengan **data histori contoh** (7 tahun × 96 artikel) dan PostgreSQL lokal: pengambilan histori (termasuk lanjut setelah terputus, coba ulang saat server sibuk, dan penyegaran), Spark ETL histori, model MLlib dengan walk-forward 8 minggu (sekitar 2 menit), dan semua DAG terbaca oleh Airflow 2.8.1 tanpa error.
-- Tahap forecasting **belum dijalankan dengan histori asli di Docker**, karena komputer Claude tidak bisa mengakses API Wikimedia maupun menjalankan Docker. Angka MAPE dengan data asli akan berbeda dari data contoh. Kalau ada error, kirim isi **Log** task yang merah.
+**Wiki Pulse Indonesia**  
+Sistem Pemantauan dan Peramalan Perhatian Publik Berbasis Wikipedia

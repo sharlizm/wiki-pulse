@@ -24,6 +24,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import psycopg2
 import streamlit as st
+import streamlit.components.v1 as components
 
 # ==============================================================================
 # PENGATURAN DATA
@@ -454,6 +455,40 @@ def sidebar(akhir, jumlah_jam):
     return halaman
 
 
+def rangkum_riwayat_lonjakan(data):
+    """Gabungkan status naik/melonjak yang berurutan menjadi satu kejadian per topik."""
+    if data.empty:
+        return pd.DataFrame()
+
+    positif = data[data["status"].isin(["naik", "melonjak"])].copy()
+    if positif.empty:
+        return pd.DataFrame()
+
+    kejadian = []
+    for topik, grup in positif.groupby("topik"):
+        grup = grup.sort_values("jam_utc").reset_index(drop=True)
+        # Kejadian baru dimulai jika ada jeda lebih dari satu jam.
+        id_kejadian = grup["jam_utc"].diff().ne(pd.Timedelta(hours=1)).cumsum()
+
+        for _, bagian in grup.groupby(id_kejadian):
+            skor = bagian["rasio"].fillna(bagian["z_score"])
+            puncak = bagian.loc[skor.idxmax()]
+            kejadian.append({
+                "topik": topik,
+                "mulai_wib": bagian["jam_wib"].iloc[0],
+                "selesai_wib": bagian["jam_wib"].iloc[-1],
+                "puncak_wib": puncak["jam_wib"],
+                "rasio_puncak": puncak["rasio"],
+                "status_puncak": "melonjak" if (bagian["status"] == "melonjak").any() else "naik",
+                "durasi_jam": len(bagian),
+            })
+
+    hasil = pd.DataFrame(kejadian)
+    if not hasil.empty:
+        hasil = hasil.sort_values("puncak_wib", ascending=False).reset_index(drop=True)
+    return hasil
+
+
 # ==============================================================================
 # HALAMAN 1: PANTAUAN PER JAM
 # ==============================================================================
@@ -562,6 +597,45 @@ def halaman_pantauan(akhir):
     <tbody>{''.join(baris)}</tbody></table></div>
     <div class="kartu-catatan">Heboh: jauh di atas biasanya (z-score 3 ke atas dan minimal 1,5x).
     Ramai: di atas biasanya. Tenang: normal. Sepi: di bawah biasanya.</div></div>""")
+
+    # --- Riwayat lonjakan perhatian --------------------------------------------
+    histori_lonjakan = query("""SELECT jam_utc, jam_wib, topik, views, rasio, z_score, status
+                               FROM mart_lonjakan_hourly
+                               WHERE jam_utc > %s - INTERVAL '7 days' AND jam_utc <= %s
+                               ORDER BY topik, jam_utc""", (akhir, akhir))
+    arsip_lonjakan = rangkum_riwayat_lonjakan(histori_lonjakan)
+
+    if arsip_lonjakan.empty:
+        tampil_html(f"""
+        <div class="kartu">{judul_kartu("Riwayat lonjakan perhatian", kanan="7 hari terakhir")}
+        <div class="kartu-catatan">Belum ada topik dengan status Ramai atau Heboh dalam periode ini.</div></div>""")
+    else:
+        rows_arsip = "".join(
+            f"<tr>"
+            f"<td><span class='topik'><i style='background:{warna_topik(r['topik'])}'></i>"
+            f"<b style='color:{TINTA}; font-weight:600'>{nama_topik(r['topik'])}</b></span></td>"
+            f"<td>{tanggal_id(r['mulai_wib'], jam=True, pendek=True)}<br>"
+            f"<span class='redup'>s.d. {tanggal_id(r['selesai_wib'], jam=True, pendek=True)}</span></td>"
+            f"<td>{tanggal_id(r['puncak_wib'], jam=True, pendek=True)}</td>"
+            f"<td>{badge(r['status_puncak'])}</td>"
+            f"<td class='angka'>{angka(r['rasio_puncak'], 1)}x</td>"
+            f"<td class='angka'>{angka(r['durasi_jam'])} jam</td>"
+            f"</tr>"
+            for _, r in arsip_lonjakan.iterrows()
+        )
+        tampil_html(f"""
+        <div class="kartu">{judul_kartu(
+            "Riwayat lonjakan perhatian",
+            "Kejadian Ramai dan Heboh selama 7 hari terakhir. Jam berurutan pada topik yang sama "
+            "digabung sebagai satu kejadian.",
+            kanan=f"{len(arsip_lonjakan)} kejadian"
+        )}
+        <div class="gulir"><table class="tabel"><thead><tr>
+          <th>Topik</th><th>Periode kejadian</th><th>Puncak</th><th>Status</th>
+          <th class="kanan">Peningkatan tertinggi</th><th class="kanan">Durasi tercatat</th>
+        </tr></thead><tbody>{rows_arsip}</tbody></table></div>
+        <div class="kartu-catatan">Peningkatan tertinggi menunjukkan rasio pageviews terhadap baseline pada jam puncak. 
+        Durasi dihitung dari jumlah catatan jam berurutan dengan status Ramai atau Heboh.</div></div>""")
 
     # --- Ranking + peta panas ---------------------------------------------------
     kiri, kanan = st.columns([5, 7])
@@ -771,6 +845,126 @@ def halaman_perkiraan(evaluasi):
 """)
 
 
+def animasi_angka():
+    """Animasi count-up singkat untuk angka ringkasan, sorotan, dan tabel."""
+    components.html(
+        r"""<!doctype html>
+<html>
+<body>
+<script>
+(() => {
+  try {
+    const host = window.parent;
+    const doc = host.document;
+    const reducedMotion = host.matchMedia &&
+      host.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    const selectors = [
+      '.metrik .angka',
+      '.metrik .bawah',
+      '.sorotan .fakta b',
+      '.tabel td.angka',
+      '.batang .nilai',
+      '.count-up'
+    ].join(',');
+    const formatterCache = new Map();
+
+    function formatNumber(value, decimals) {
+      const key = String(decimals);
+      if (!formatterCache.has(key)) {
+        formatterCache.set(key, new Intl.NumberFormat('id-ID', {
+          minimumFractionDigits: decimals,
+          maximumFractionDigits: decimals
+        }));
+      }
+      return formatterCache.get(key).format(value);
+    }
+
+    function animateSpan(span, target, decimals) {
+      const startValue = target >= 1 ? 1 : 0;
+      if (startValue === target || target === 0) return;
+      span.dataset.wikiCountUpDone = '1';
+      const duration = 680;
+      let startTime = null;
+
+      function tick(timestamp) {
+        if (startTime === null) startTime = timestamp;
+        const progress = Math.min((timestamp - startTime) / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const current = startValue + (target - startValue) * eased;
+        const rounded = Math.round(current * Math.pow(10, decimals)) /
+          Math.pow(10, decimals);
+        span.textContent = formatNumber(rounded, decimals);
+        if (progress < 1) {
+          host.requestAnimationFrame(tick);
+        } else {
+          span.textContent = formatNumber(target, decimals);
+        }
+      }
+      host.requestAnimationFrame(tick);
+    }
+
+    function animateTextNode(node) {
+      const raw = node.nodeValue || '';
+      if (!raw.trim() || (node.parentElement &&
+          node.parentElement.dataset.wikiCountUpDone === '1')) return;
+
+      // Satu elemen dapat memuat beberapa angka, misalnya "20.539 dari 66.431 kunjungan".
+      const pattern = /[+\-−]?\s*\d[\d.]*(?:,\d+)?/g;
+      const matches = [...raw.matchAll(pattern)];
+      if (!matches.length) return;
+
+      const fragment = doc.createDocumentFragment();
+      let cursor = 0;
+      let changed = false;
+
+      for (const match of matches) {
+        const token = match[0];
+        const compact = token.replace(/\s/g, '');
+        const decimals = compact.includes(',') ? compact.split(',').pop().length : 0;
+        const normalized = compact.replace(/−/g, '-').replace(/\./g, '').replace(',', '.');
+        const target = Number(normalized);
+        if (!Number.isFinite(target)) continue;
+
+        fragment.appendChild(doc.createTextNode(raw.slice(cursor, match.index)));
+        const span = doc.createElement('span');
+        span.className = 'wiki-count-up-value';
+        span.textContent = token;
+        fragment.appendChild(span);
+        animateSpan(span, target, decimals);
+        cursor = match.index + token.length;
+        changed = true;
+      }
+
+      if (changed) {
+        fragment.appendChild(doc.createTextNode(raw.slice(cursor)));
+        node.parentNode.replaceChild(fragment, node);
+      }
+    }
+
+    function startAnimations() {
+      doc.querySelectorAll(selectors).forEach((element) => {
+        const walker = doc.createTreeWalker(element, host.NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        nodes.forEach(animateTextNode);
+      });
+    }
+
+    host.requestAnimationFrame(() => host.requestAnimationFrame(startAnimations));
+  } catch (error) {
+    // Jika browser membatasi akses iframe, nilai tetap tampil normal tanpa animasi.
+  }
+})();
+</script>
+</body>
+</html>""",
+        height=0,
+        scrolling=False,
+    )
+
+
 # ==============================================================================
 # JALANKAN
 # ==============================================================================
@@ -801,6 +995,7 @@ def main():
 
 try:
     main()
+    animasi_angka()
 except psycopg2.OperationalError:
     if alamat_cloud():
         st.error("Tidak bisa terhubung ke database cloud. Coba klik Muat ulang data sebentar lagi; "

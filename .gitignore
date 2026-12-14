@@ -1,11 +1,20 @@
+# Data dan file hasil pemrosesan
 etl-batch/data/raw/
 etl-batch/data/lake/
 etl-batch/data/reference/peta_topik.csv
+etl-batch/data/histori/
 etl-batch/logs/
+
+# Python cache
 __pycache__/
 *.pyc
-etl-batch/data/histori/
-# rahasia: alamat database cloud dan secrets Streamlit
+
+# Python virtual environment
+.venv/
+venv/
+env/
+
+# Rahasia: alamat database cloud dan secrets Streamlit
 .env
 **/.env
 **/.streamlit/secrets.toml
