@@ -9,3 +9,9 @@ etl-batch/data/histori/
 .env
 **/.env
 **/.streamlit/secrets.toml
+
+# lingkungan Python lokal
+.venv/
+.venv-dashboard/
+**/.venv/
+**/.venv-dashboard/

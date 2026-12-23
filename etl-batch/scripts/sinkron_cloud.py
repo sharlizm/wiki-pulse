@@ -10,10 +10,11 @@ Alamat database cloud dibaca dari env WIKI_CLOUD_DB_URL (diisi lewat file etl-ba
 tidak ikut ke GitHub). Kalau env itu kosong, script ini tidak melakukan apa-apa,
 jadi pipeline tetap jalan normal di laptop yang belum memakai cloud.
 
-Yang dikirim (hanya yang dibaca dashboard, supaya muat di kuota gratis 1 GB):
-  per jam : etl_log (semua), mart_topik_hourly dan mart_lonjakan_hourly (72 jam terakhir),
-            fact_artikel_hourly (72 jam terakhir, 500 artikel teratas per jam
-            + 5 teratas tiap topik)
+Yang dikirim (hanya yang dibaca dashboard, supaya muat di kuota gratis Neon):
+  per jam : etl_log (semua), mart_topik_hourly dan mart_lonjakan_hourly (7 hari terakhir),
+            fact_artikel_hourly (7 hari terakhir, 500 artikel teratas per jam
+            + 5 teratas tiap topik),
+            dim_artikel_topik (diganti seluruhnya, hanya kalau peta topik berubah)
   harian  : fact_topik_daily, mart_forecast_daily, mart_evaluasi_model,
             mart_feature_importance (diganti seluruhnya)
 """
@@ -31,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wiki_common as wc  # noqa: E402
 
 FILE_SKEMA = Path(__file__).resolve().parent.parent / "sql" / "init_wiki.sql"
-JENDELA_JAM = 72      # jam terakhir yang disimpan di cloud
+JENDELA_JAM = 168     # jam terakhir yang disimpan di cloud (7 hari, sesuai panel riwayat lonjakan)
 SEGARKAN_JAM = 6      # jam terakhir yang selalu dikirim ulang (kalau ada revisi)
 TOP_N_JAM = 500
 TOP_N_TOPIK = 5
@@ -109,6 +110,23 @@ def sinkron_jendela(lokal, cloud, tabel, jam_akhir):
     print(f">> {tabel}: {len(kirim)} jam dikirim ({n} baris), dibuang {terbuang} baris lebih dari {JENDELA_JAM} jam")
 
 
+def sidik_peta(conn):
+    """Ringkasan isi dim_artikel_topik (jumlah baris + hash) untuk tahu apakah peta topik berubah."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT COUNT(*), md5(COALESCE(string_agg(judul || '|' || topik || '|' ||
+                              COALESCE(kategori_asal, ''), ',' ORDER BY judul), ''))
+                       FROM dim_artikel_topik""")
+        return cur.fetchone()
+
+
+def sinkron_peta_topik(lokal, cloud):
+    """Peta topik hanya berubah seminggu sekali, jadi dikirim ulang hanya kalau isinya berbeda."""
+    if sidik_peta(lokal) == sidik_peta(cloud):
+        print(">> dim_artikel_topik: sudah sama")
+        return
+    sinkron_penuh(lokal, cloud, "dim_artikel_topik")
+
+
 def tabel_kosong(cloud, tabel):
     with cloud.cursor() as cur:
         cur.execute(f"SELECT NOT EXISTS (SELECT 1 FROM {tabel})")
@@ -143,6 +161,7 @@ def main():
                 for tabel in TABEL_JENDELA:
                     sinkron_jendela(lokal, cloud, tabel, jam_akhir)
                 sinkron_penuh(lokal, cloud, "etl_log")
+            sinkron_peta_topik(lokal, cloud)
             # kirim juga hasil forecast kalau di cloud belum ada (misalnya pertama kali)
             if tabel_kosong(cloud, "mart_evaluasi_model"):
                 print(">> Hasil forecast belum ada di cloud, ikut dikirim sekarang.")
