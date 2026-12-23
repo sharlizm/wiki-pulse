@@ -23,8 +23,10 @@ Hasil (lewat staging, lalu disalin ke mart oleh task SQL):
 """
 
 import os
+import statistics
 import sys
 import time
+from datetime import timedelta
 
 os.environ["TZ"] = "UTC"
 time.tzset()
@@ -90,10 +92,42 @@ def tambah_kalender(df):
             .withColumn("libur", (libur_tetap | dekat_lebaran).cast("double")))
 
 
+CAKUPAN_MIN = 0.8      # hari dianggap lengkap kalau jumlah artikelnya >= 80% dari median biasanya
+HARI_CEK_CAKUPAN = 60  # rentang hari terakhir yang diperiksa
+
+
+def batas_data_lengkap(fakta_mentah):
+    """Tanggal terakhir yang datanya lengkap untuk SEMUA topik.
+
+    Total per topik dihitung dari histori per artikel. Kalau sebagian artikel belum
+    disegarkan, hari-hari terakhir hanya berisi sedikit artikel sehingga angkanya
+    anjlok dan MAPE meledak. Hari seperti itu (dan sesudahnya) tidak dipakai.
+    """
+    akhir = fakta_mentah.agg(F.max("tanggal")).first()[0]
+    awal = akhir - timedelta(days=HARI_CEK_CAKUPAN)
+    baris = (fakta_mentah.filter((F.col("topik") != "semua") & (F.col("tanggal") > F.lit(awal)))
+             .select("tanggal", "topik", "jumlah_artikel").collect())
+    if not baris:
+        return akhir
+    jumlah = {(r["tanggal"], r["topik"]): r["jumlah_artikel"] or 0 for r in baris}
+    daftar_topik = sorted({r["topik"] for r in baris})
+    hari = [awal + timedelta(days=i) for i in range(1, HARI_CEK_CAKUPAN + 1)]
+    median = {t: statistics.median([jumlah.get((h, t), 0) for h in hari]) for t in daftar_topik}
+    kurang = [h for h in hari
+              if any(jumlah.get((h, t), 0) < CAKUPAN_MIN * median[t] for t in daftar_topik)]
+    if not kurang:
+        return akhir
+    batas = min(kurang) - timedelta(days=1)
+    print(f">> [PERINGATAN] Data per artikel belum lengkap mulai {min(kurang)} "
+          f"({len(kurang)} hari). Forecast memakai data sampai {batas} saja.")
+    return batas
+
+
 def siapkan_data(spark, jdbc_url, db_props):
-    fakta = (spark.read.jdbc(jdbc_url, "fact_topik_daily", properties=db_props)
+    fakta_mentah = spark.read.jdbc(jdbc_url, "fact_topik_daily", properties=db_props)
+    batas = batas_data_lengkap(fakta_mentah)
+    fakta = (fakta_mentah.filter(F.col("tanggal") <= F.lit(batas))
              .select("tanggal", "topik", F.col("views").cast("double").alias("views")))
-    batas = fakta.agg(F.max("tanggal")).first()[0]
     print(f">> Data harian sampai {batas}. Prediksi untuk {HORIZON} hari setelahnya.")
 
     # Kalender lengkap per topik (tanpa tanggal bolong) + 7 hari ke depan
