@@ -1354,6 +1354,9 @@ def judul_halaman(judul, deskripsi):
     )
 
 
+HOST_GAMBAR_WIKIMEDIA = {"upload.wikimedia.org", "thumb.wikimedia.org"}
+
+
 @st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
 def ambil_overview_wikipedia(judul: str) -> dict:
     """Ambil ringkasan, gambar, kategori, dan metadata artikel dari Wikipedia ID.
@@ -1411,10 +1414,11 @@ def ambil_overview_wikipedia(judul: str) -> dict:
                 # Unduh dan validasi thumbnail Wikipedia di server sebelum dirender.
                 # Hanya host gambar resmi Wikimedia yang diterima agar gambar tetap
                 # terikat pada metadata artikel yang dikembalikan Summary API.
+                # Sejak akhir 2026 thumbnail disajikan dari thumb.wikimedia.org.
                 if hasil["thumbnail"]:
                     parsed_thumbnail = urlparse(str(hasil["thumbnail"]))
                     if (parsed_thumbnail.scheme == "https"
-                            and parsed_thumbnail.hostname == "upload.wikimedia.org"):
+                            and parsed_thumbnail.hostname in HOST_GAMBAR_WIKIMEDIA):
                         try:
                             image_bytes, image_type = get_bytes(
                                 hasil["thumbnail"], accept="image/*", limit=6 * 1024 * 1024
@@ -1543,7 +1547,10 @@ def render_overview_artikel_wikipedia(data: dict, topik_dataset: str):
 
     # Tanpa gambar: jangan buat kolom, placeholder, atau wrapper gambar.
     # Informasi artikel langsung memakai seluruh lebar panel Overview.
-    thumb = data.get("thumbnail_data")
+    # Utamakan gambar yang sudah diunduh dan divalidasi server. Kalau unduhan itu gagal
+    # (misalnya server Wikimedia sedang membatasi), biarkan browser memuat gambar dari
+    # alamat resmi Wikimedia yang sama.
+    thumb = data.get("thumbnail_data") or data.get("thumbnail")
     if thumb:
         img_col, text_col = st.columns([5, 7], gap="medium")
         with img_col:
