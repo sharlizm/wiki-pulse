@@ -19,6 +19,7 @@ import html
 import json
 import os
 import re
+from pathlib import Path
 from datetime import timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
@@ -211,8 +212,17 @@ POLA_DISEMBUNYIKAN = re.compile(
     re.IGNORECASE,
 )
 
-st.set_page_config(page_title="Wiki Pulse Indonesia", page_icon="static/favicon.svg", layout="wide",
-                   initial_sidebar_state="auto")
+# Gunakan path absolut agar favicon tetap ditemukan meskipun Streamlit
+# dijalankan dari working directory yang berbeda.
+APP_DIR = Path(__file__).resolve().parent
+FAVICON_PATH = APP_DIR / "static" / "favicon.svg"
+
+st.set_page_config(
+    page_title="Wiki Pulse Indonesia",
+    page_icon=str(FAVICON_PATH) if FAVICON_PATH.is_file() else "📊",
+    layout="wide",
+    initial_sidebar_state="auto",
+)
 
 # ==============================================================================
 # GAYA (design tokens + komponen)
