@@ -16,9 +16,13 @@ Sistem desain (dipakai semua komponen):
 """
 
 import html
+import json
 import os
 import re
 from datetime import timedelta
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -391,6 +395,37 @@ html, body, .stApp, .stMarkdown, button, input, textarea, [data-testid="stWidget
 .sorotan .menyusul span {{color:#3A3F5C;}}
 .sorotan .menyusul a {{color:var(--tinta); font-weight:600; text-decoration:none; margin-right:14px; display:inline-block;}}
 .sorotan .menyusul a:hover, .sorotan .menyusul a:focus-visible {{text-decoration:underline;}}
+
+/* ---- overview Wikipedia di dalam kartu artikel terpopuler ---- */
+.wp-overview-panel {{height:100%; min-width:0; display:flex; flex-direction:column; gap:14px;}}
+.wp-overview-main {{display:grid; grid-template-columns:minmax(180px, 0.9fr) minmax(0, 1.1fr); gap:18px; align-items:start;}}
+.wp-overview-image {{width:100%; height:210px; object-fit:cover; border-radius:10px; border:1px solid var(--garis-halus); background:var(--latar);}}
+.wp-overview-title {{font-family:var(--f-judul); font-size:clamp(22px, 2.1vw, 30px); line-height:1.08; font-weight:700; letter-spacing:-.025em; margin:0 0 9px 0; color:var(--tinta); overflow-wrap:anywhere;}}
+.wp-overview-title a {{color:inherit; text-decoration:none;}}
+.wp-overview-title a:hover {{text-decoration:underline;}}
+.wp-overview-category {{display:inline-flex; max-width:100%; flex-wrap:wrap; gap:6px; margin:0 0 10px 0;}}
+.wp-overview-category span {{display:inline-block; border-radius:7px; padding:5px 9px; background:var(--biru-50); color:var(--navy); font-size:12px; font-weight:600; line-height:1.35;}}
+.wp-overview-description {{font-size:13px; color:var(--redup); line-height:1.5; margin:0 0 8px 0;}}
+.wp-overview-extract {{font-size:14px; color:var(--tinta); line-height:1.6; margin:0;}}
+.wp-overview-meta {{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; border-top:1px solid var(--garis-halus); padding-top:13px; margin-top:auto;}}
+.wp-overview-meta-item {{min-width:0; padding:4px 8px; border-right:1px solid var(--garis-halus);}}
+.wp-overview-meta-item:last-child {{border-right:0;}}
+.wp-overview-meta-item .label {{font-size:11px; color:var(--samar); line-height:1.35;}}
+.wp-overview-meta-item .value {{font-family:var(--f-judul); font-size:16px; font-weight:650; color:var(--tinta); margin-top:4px; line-height:1.25; overflow-wrap:anywhere;}}
+.wp-overview-link {{display:inline-flex; margin-top:10px; font-size:12px; font-weight:650; color:var(--biru); text-decoration:none;}}
+.wp-overview-link:hover {{text-decoration:underline;}}
+.st-key-kartu-overview-featured-article [data-testid="stImage"] img {{
+  width:100%; max-height:230px; object-fit:cover; border-radius:10px; border:1px solid var(--garis-halus);
+}}
+@media (max-width: 900px) {{
+  .wp-overview-main {{grid-template-columns:minmax(0,1fr);}}
+  .wp-overview-image {{height:220px;}}
+}}
+@media (max-width: 560px) {{
+  .wp-overview-meta {{grid-template-columns:1fr;}}
+  .wp-overview-meta-item {{border-right:0; border-bottom:1px solid var(--garis-halus); padding:8px 0;}}
+  .wp-overview-meta-item:last-child {{border-bottom:0;}}
+}}
 
 /* ---- tabel ---- */
 .tabel {{width:100%; border-collapse:collapse; font-size:13px; margin-top:12px;}}
@@ -1294,6 +1329,237 @@ def judul_halaman(judul, deskripsi):
     )
 
 
+@st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
+def ambil_overview_wikipedia(judul: str) -> dict:
+    """Ambil ringkasan, gambar, kategori, dan metadata artikel dari Wikipedia ID.
+
+    Cache 24 jam membatasi permintaan berulang. Setiap endpoint bersifat opsional:
+    jika metadata tertentu gagal, bagian lain tetap dapat ditampilkan.
+    """
+    judul_asli = str(judul or "").replace("_", " ").strip()
+    hasil = {
+        "title": judul_asli,
+        "description": "",
+        "extract": "",
+        "thumbnail": None,
+        "thumbnail_data": None,
+        "page_url": "https://id.wikipedia.org/wiki/" + quote(judul_asli.replace(" ", "_"), safe="()_"),
+        "categories": [],
+        "edit_count": None,
+        "edit_limit": False,
+        "last_edited": None,
+        "word_count": None,
+        "available": False,
+    }
+    if not judul_asli:
+        return hasil
+
+    title_path = quote(judul_asli.replace(" ", "_"), safe="()_-")
+    headers = {
+        "User-Agent": "WikiPulseDashboard/1.0 (https://github.com/nbccha/wikipulse)",
+        "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
+    }
+
+    def get_bytes(url: str, accept: str = "application/json", limit: int = 4 * 1024 * 1024):
+        request_headers = dict(headers)
+        request_headers["Accept"] = accept
+        req = Request(url, headers=request_headers)
+        with urlopen(req, timeout=5) as response:
+            return response.read(limit + 1), response.headers.get("Content-Type", "")
+
+    # Summary API: judul kanonis, deskripsi, cuplikan pembuka, gambar, dan URL artikel.
+    try:
+        raw, _ = get_bytes(f"https://id.wikipedia.org/api/rest_v1/page/summary/{title_path}")
+        if len(raw) <= 4 * 1024 * 1024:
+            summary = json.loads(raw.decode("utf-8"))
+            if summary.get("type") not in {"not_found", "no-extract"}:
+                hasil["available"] = True
+                hasil["title"] = summary.get("title") or judul_asli
+                hasil["description"] = str(summary.get("description") or "").strip()
+                hasil["extract"] = str(summary.get("extract") or "").strip()
+                hasil["thumbnail"] = (
+                    summary.get("thumbnail", {}).get("source")
+                    or summary.get("originalimage", {}).get("source")
+                )
+                desktop = summary.get("content_urls", {}).get("desktop", {})
+                hasil["page_url"] = desktop.get("page") or hasil["page_url"]
+                # Unduh dan validasi thumbnail Wikipedia di server sebelum dirender.
+                # Hanya host gambar resmi Wikimedia yang diterima agar gambar tetap
+                # terikat pada metadata artikel yang dikembalikan Summary API.
+                if hasil["thumbnail"]:
+                    parsed_thumbnail = urlparse(str(hasil["thumbnail"]))
+                    if (parsed_thumbnail.scheme == "https"
+                            and parsed_thumbnail.hostname == "upload.wikimedia.org"):
+                        try:
+                            image_bytes, image_type = get_bytes(
+                                hasil["thumbnail"], accept="image/*", limit=6 * 1024 * 1024
+                            )
+                            if (len(image_bytes) <= 6 * 1024 * 1024
+                                    and image_type.lower().startswith("image/")):
+                                # Pastikan byte benar-benar gambar yang dapat dibaca.
+                                # Pillow sudah menjadi dependensi Streamlit; bila validasi
+                                # gagal, Overview tetap tampil tanpa elemen gambar.
+                                from io import BytesIO
+                                from PIL import Image
+
+                                with Image.open(BytesIO(image_bytes)) as image:
+                                    image.verify()
+                                hasil["thumbnail_data"] = image_bytes
+                        except Exception:
+                            hasil["thumbnail_data"] = None
+                    else:
+                        hasil["thumbnail"] = None
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        pass
+
+    # Page REST with_html menggabungkan metadata revisi dan isi HTML dalam satu request.
+    page_html = None
+    try:
+        raw, _ = get_bytes(
+            f"https://id.wikipedia.org/w/rest.php/v1/page/{title_path}/with_html",
+            limit=6 * 1024 * 1024,
+        )
+        if len(raw) <= 6 * 1024 * 1024:
+            page = json.loads(raw.decode("utf-8"))
+            latest = page.get("latest") or {}
+            hasil["last_edited"] = latest.get("timestamp")
+            page_html = page.get("html")
+            hasil["available"] = True
+        else:
+            # Artikel sangat besar: metadata revisi tetap diambil melalui endpoint ringan.
+            raw_bare, _ = get_bytes(
+                f"https://id.wikipedia.org/w/rest.php/v1/page/{title_path}/bare"
+            )
+            if len(raw_bare) <= 4 * 1024 * 1024:
+                page = json.loads(raw_bare.decode("utf-8"))
+                hasil["last_edited"] = (page.get("latest") or {}).get("timestamp")
+                hasil["available"] = True
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        pass
+
+    if page_html:
+        source = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", page_html)
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", source))
+        words = re.findall(r"\b[\w]+(?:[-’'][\w]+)*\b", plain, flags=re.UNICODE)
+        hasil["word_count"] = len(words) if words else None
+
+    # Edit count endpoint mengembalikan jumlah sampai batas layanan (30.000).
+    try:
+        raw, _ = get_bytes(
+            f"https://id.wikipedia.org/w/rest.php/v1/page/{title_path}/history/counts/edits"
+        )
+        if len(raw) <= 4 * 1024 * 1024:
+            edits = json.loads(raw.decode("utf-8"))
+            hasil["edit_count"] = edits.get("count")
+            hasil["edit_limit"] = bool(edits.get("limit", False))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        pass
+
+    # Kategori artikel dari Action API; kategori pemeliharaan/rintisan tidak diprioritaskan.
+    try:
+        params = urlencode({
+            "action": "query", "prop": "categories", "cllimit": "50",
+            "format": "json", "formatversion": "2", "titles": judul_asli,
+        })
+        raw, _ = get_bytes(f"https://id.wikipedia.org/w/api.php?{params}")
+        if len(raw) <= 4 * 1024 * 1024:
+            payload = json.loads(raw.decode("utf-8"))
+            pages = payload.get("query", {}).get("pages", [])
+            if pages:
+                nama_kategori = []
+                for item in pages[0].get("categories", []):
+                    nama = str(item.get("title", "")).split(":", 1)[-1].replace("_", " ").strip()
+                    rendah = nama.casefold()
+                    if not nama or any(k in rendah for k in (
+                        "rintisan", "semua artikel", "pemeliharaan", "halaman yang menggunakan",
+                        "artikel yang menggunakan", "artikel dengan parameter", "cs1:",
+                    )):
+                        continue
+                    nama_kategori.append(nama)
+                hasil["categories"] = list(dict.fromkeys(nama_kategori))[:3]
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        pass
+
+    return hasil
+
+
+def render_overview_artikel_wikipedia(data: dict, topik_dataset: str):
+    """Render Overview; gambar hanya mengambil ruang jika thumbnail valid tersedia."""
+    title = html.escape(str(data.get("title") or "Artikel Wikipedia"))
+    page_url = html.escape(str(data.get("page_url") or "https://id.wikipedia.org"), quote=True)
+    description = html.escape(str(data.get("description") or ""))
+    extract = html.escape(str(data.get("extract") or ""))
+    categories = data.get("categories") or []
+    if categories:
+        kategori_html = "".join(f"<span>{html.escape(str(k))}</span>" for k in categories)
+        kategori_label = "Kategori Wikipedia"
+    elif description:
+        kategori_html = f"<span>{description}</span>"
+        kategori_label = "Deskripsi Wikipedia"
+    else:
+        fallback_topik = html.escape(nama_topik(topik_dataset) if topik_dataset in TOPIK else "Umum")
+        kategori_html = f"<span>Topik Wiki Pulse: {fallback_topik}</span>"
+        kategori_label = "Kategori"
+
+    def render_informasi_artikel():
+        tampil_html(
+            f"<div class='wp-overview-title'><a href='{page_url}' target='_blank' rel='noopener noreferrer'>{title}</a></div>"
+            f"<div class='wp-overview-category' aria-label='{kategori_label}'>{kategori_html}</div>"
+            + (f"<div class='wp-overview-description'>{description}</div>" if description else "")
+        )
+        if extract:
+            st.markdown(extract)
+        else:
+            st.caption("Ringkasan belum tersedia dari Wikipedia untuk artikel ini.")
+        tampil_html(
+            f"<a class='wp-overview-link' href='{page_url}' target='_blank' rel='noopener noreferrer'>"
+            "Baca artikel lengkap di Wikipedia ↗</a>"
+        )
+
+    # Tanpa gambar: jangan buat kolom, placeholder, atau wrapper gambar.
+    # Informasi artikel langsung memakai seluruh lebar panel Overview.
+    thumb = data.get("thumbnail_data")
+    if thumb:
+        img_col, text_col = st.columns([5, 7], gap="medium")
+        with img_col:
+            st.image(thumb, use_container_width=True)
+        with text_col:
+            render_informasi_artikel()
+    else:
+        render_informasi_artikel()
+
+    edit_count = data.get("edit_count")
+    if edit_count is None:
+        edits_text = "Tidak tersedia"
+    else:
+        edits_text = angka(edit_count) + ("+" if data.get("edit_limit") else " kali")
+    word_count = data.get("word_count")
+    words_text = f"± {angka(word_count)} kata" if word_count else "Tidak tersedia"
+    timestamp = data.get("last_edited")
+    if timestamp:
+        try:
+            waktu = pd.Timestamp(timestamp)
+            if waktu.tzinfo is None:
+                waktu = waktu.tz_localize("UTC")
+            last_text = waktu.tz_convert("Asia/Jakarta").strftime("%d %b %Y, %H.%M WIB")
+        except (TypeError, ValueError):
+            last_text = "Tidak tersedia"
+    else:
+        last_text = "Tidak tersedia"
+
+    meta = (
+        ("Panjang artikel", words_text),
+        ("Jumlah penyuntingan", edits_text),
+        ("Terakhir disunting", last_text),
+    )
+    tampil_html(
+        "<div class='wp-overview-meta'>" + "".join(
+            f"<div class='wp-overview-meta-item'><div class='label'>{label}</div>"
+            f"<div class='value'>{html.escape(value)}</div></div>" for label, value in meta
+        ) + "</div>"
+    )
+
+
 def halaman_overview(akhir):
     """Ringkasan kondisi perhatian terkini dan insight berbasis data."""
     akhir_wib = pd.Timestamp(akhir) + timedelta(hours=7)
@@ -1397,9 +1663,13 @@ def halaman_overview(akhir):
         st.plotly_chart(gaya_grafik(fig, 280, format_x="%H.%M<br>%d/%m"),
                         use_container_width=True, config=GRAFIK_POLOS)
 
-    kiri, kanan = st.columns([5, 7])
-    with kiri, kartu("overview-top-articles"):
-        tampil_html(judul_kartu("Artikel paling banyak dibaca", kanan=f"pukul {akhir_wib:%H.00} WIB"))
+    # --- Artikel terpopuler + overview Wikipedia dalam satu kartu terpadu ------
+    with kartu("overview-featured-article"):
+        tampil_html(judul_kartu(
+            "Artikel Paling Banyak Dibaca & Overview",
+            "Artikel dengan pageviews tertinggi pada snapshot jam terakhir, beserta informasi dari Wikipedia.",
+            kanan=f"pukul {akhir_wib:%H.00} WIB",
+        ))
         if artikel.empty:
             st.info("Belum ada snapshot artikel pada jam terakhir.")
         else:
@@ -1411,31 +1681,44 @@ def halaman_overview(akhir):
                                   AND jam_utc > %s - INTERVAL '48 hours' AND jam_utc <= %s ORDER BY jam_utc""",
                                 (top["judul"], akhir, akhir))
             susulan = "".join(
-                f"<a href='{link_wiki(j)}' target='_blank'>{i + 2}. {judul_rapi(j)}</a>"
+                f"<a href='{link_wiki(j)}' target='_blank' rel='noopener noreferrer'>{i + 2}. {judul_rapi(j)}</a>"
                 for i, j in enumerate(artikel["judul"].iloc[1:4])
             )
-            tampil_html(f"""
-            <div class="sorotan">
-              <div class="label"><span class="titik-hidup"></span>Pageviews tertinggi pada jam terakhir</div>
-              <div class="judul"><a href="{link_wiki(top['judul'])}" target="_blank">{judul_rapi(top['judul'])}</a></div>
-              <div class="fakta">
-                <div><span>Pageviews</span><b>{angka(top['views'])}</b></div>
-                <div><span>Topik</span><b>{nama_topik(topik_utama) if topik_utama in TOPIK else 'Umum'}</b></div>
-                <div><span>Topik vs biasanya</span><b>{rasio_utama}</b></div>
-              </div>
-              {garis_mini(jejak_utama['views'].tolist(), TINTA, tinggi=40, isi=False) if len(jejak_utama) >= 2 else ''}
-              <div class="menyusul"><span>Menyusul &nbsp;</span>{susulan}</div>
-            </div>""")
+            col_kiri, col_kanan = st.columns([4, 6], gap="large")
+            with col_kiri:
+                tampil_html(f"""
+                <div class="sorotan">
+                  <div class="label"><span class="titik-hidup"></span>Pageviews tertinggi pada jam terakhir</div>
+                  <div class="judul"><a href="{link_wiki(top['judul'])}" target="_blank" rel="noopener noreferrer">{judul_rapi(top['judul'])}</a></div>
+                  <div class="fakta">
+                    <div><span>Pageviews</span><b>{angka(top['views'])}</b></div>
+                    <div><span>Topik</span><b>{nama_topik(topik_utama) if topik_utama in TOPIK else 'Umum'}</b></div>
+                    <div><span>Topik vs biasanya</span><b>{rasio_utama}</b></div>
+                  </div>
+                  {garis_mini(jejak_utama['views'].tolist(), TINTA, tinggi=40, isi=False) if len(jejak_utama) >= 2 else ''}
+                  <div class="menyusul"><span>Menyusul &nbsp;</span>{susulan}</div>
+                </div>""")
+            with col_kanan:
+                overview_wiki = ambil_overview_wikipedia(str(top["judul"]))
+                render_overview_artikel_wikipedia(overview_wiki, topik_utama)
+
+    # --- Dua tabel dipertahankan di bawah kartu terpadu ------------------------
+    tabel_kiri, tabel_kanan = st.columns([5, 7], gap="large")
+    with tabel_kiri, kartu("overview-top-articles-table"):
+        tampil_html(judul_kartu("10 Artikel Teratas", kanan=f"pukul {akhir_wib:%H.00} WIB"))
+        if artikel.empty:
+            st.info("Belum ada snapshot artikel pada jam terakhir.")
+        else:
             rows = "".join(
-                f"<tr><td class='no'>{i + 1}</td><td class='judul'><a href='{link_wiki(r['judul'])}' target='_blank'>{judul_rapi(r['judul'])}</a></td>"
+                f"<tr><td class='no'>{i + 1}</td><td class='judul'><a href='{link_wiki(r['judul'])}' target='_blank' rel='noopener noreferrer'>{judul_rapi(r['judul'])}</a></td>"
                 f"<td class='angka'>{angka(r['views'])}</td></tr>"
-                for i, (_, r) in enumerate(artikel.head(8).iterrows())
+                for i, (_, r) in enumerate(artikel.head(10).iterrows())
             )
             tampil_html(
-                "<table class='tabel'><thead><tr><th>#</th><th>Artikel</th><th class='kanan'>Pageviews</th></tr></thead>"
-                f"<tbody>{rows}</tbody></table>"
+                "<div class='gulir'><table class='tabel'><thead><tr><th>#</th><th>Artikel</th><th class='kanan'>Pageviews</th></tr></thead>"
+                f"<tbody>{rows}</tbody></table></div>"
             )
-    with kanan, kartu("overview-topic-status"):
+    with tabel_kanan, kartu("overview-topic-status"):
         tampil_html(judul_kartu("Kondisi setiap topik", "Status berdasarkan perbandingan pageviews dengan baseline historis."))
         rows = []
         for kode in TOPIK:
@@ -1452,8 +1735,8 @@ def halaman_overview(akhir):
                 f"<td>{garis_mini(jejak_topik, warna_jejak)}</td></tr>"
             )
         if rows:
-            tampil_html("<table class='tabel'><thead><tr><th>Topik</th><th>Status</th><th class='kanan'>Views</th><th class='kanan'>Vs baseline</th><th>Tren 48 jam</th></tr></thead>"
-                        f"<tbody>{''.join(rows)}</tbody></table>")
+            tampil_html("<div class='gulir'><table class='tabel'><thead><tr><th>Topik</th><th>Status</th><th class='kanan'>Views</th><th class='kanan'>Vs baseline</th><th>Tren 48 jam</th></tr></thead>"
+                        f"<tbody>{''.join(rows)}</tbody></table></div>")
         else:
             st.info("Status topik belum tersedia.")
 
