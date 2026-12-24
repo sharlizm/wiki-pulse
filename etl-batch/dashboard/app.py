@@ -205,17 +205,23 @@ BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustu
          "September", "Oktober", "November", "Desember"]
 HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
 
-# Judul yang tidak ditampilkan (konten dewasa). Datanya tetap ada di database.
+# Judul yang tidak ditampilkan di daftar artikel (konten dewasa dan judi).
+# Datanya tetap ada di database dan tetap ikut dihitung di total per jam/per topik;
+# yang disembunyikan hanya nama artikelnya di tabel, grafik, overview, dan insight.
 POLA_DISEMBUNYIKAN = re.compile(
-    r"(xnxx|xvideos|xhamster|pornhub|redtube|youporn|onlyfans|bokep|hentai|brazzers|"
-    r"chaturbate|spankbang|jav_|^jav$|^sex$|^seks$|^porn$|^bugil|^telanjang)",
+    r"porn|xnxx|xvideos|xhamster|redtube|youporn|onlyfans|brazzers|chaturbate|spankbang"
+    r"|\b(sex|seks|bokep|bugil|telanjang|erotis|erotika|hentai|xxx|mesum|jav|ngentot|cabul)\b"
+    r"|\b(togel|judi|perjudian|kasino|casino|lotre|lotere|pools|sbobet|slot online)\b"
+    r"|^toto( ltd\.?| macau)?$",
     re.IGNORECASE,
 )
 
 # Gunakan path absolut agar favicon tetap ditemukan meskipun Streamlit
 # dijalankan dari working directory yang berbeda.
 APP_DIR = Path(__file__).resolve().parent
-FAVICON_PATH = APP_DIR / "static" / "favicon.svg"
+FAVICON_PATH = APP_DIR / "static" / "favicon.png"          # Si Pulsi
+if not FAVICON_PATH.is_file():
+    FAVICON_PATH = APP_DIR / "static" / "favicon.svg"
 
 st.set_page_config(
     page_title="Wiki Pulse Indonesia",
@@ -524,9 +530,13 @@ def query(sql, params=None):
         with conn.cursor() as cur:
             cur.execute(sql, params)
             kolom = [d[0] for d in cur.description]
-            return pd.DataFrame(cur.fetchall(), columns=kolom)
+            df = pd.DataFrame(cur.fetchall(), columns=kolom)
     finally:
         conn.close()
+    # satu pintu penyaringan: setiap hasil query yang memuat judul artikel ikut disaring
+    if "judul" in df.columns and len(df):
+        df = df[~df["judul"].astype(str).apply(disembunyikan)].reset_index(drop=True)
+    return df
 
 
 def tabel_ada(nama):
@@ -542,7 +552,7 @@ def warna_topik(kode):
 
 
 def disembunyikan(judul):
-    return bool(POLA_DISEMBUNYIKAN.search(judul or ""))
+    return bool(POLA_DISEMBUNYIKAN.search((judul or "").replace("_", " ")))
 
 
 def judul_rapi(judul):
@@ -658,10 +668,15 @@ def sidebar(akhir, jumlah_jam, halaman):
     with st.sidebar:
         tampil_html(f"""
         <div class="sb-merek">
-          <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-            <rect width="34" height="34" rx="8" fill="{MUSTARD}"/>
-            <polyline points="6,19 11,19 14,11 19,25 22,16 28,16" fill="none" stroke="{TINTA}"
-              stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <svg width="36" height="36" viewBox="0 0 64 64" aria-hidden="true">
+            <!-- Si Pulsi: maskot Wiki Pulse, senyumnya berupa garis detak -->
+            <rect x="2" y="2" width="60" height="60" rx="22" fill="{MUSTARD}"/>
+            <ellipse cx="14.5" cy="38" rx="5.5" ry="3.6" fill="{AMBER}"/>
+            <ellipse cx="49.5" cy="38" rx="5.5" ry="3.6" fill="{AMBER}"/>
+            <circle cx="22" cy="27" r="5.6" fill="{NAVY}"/><circle cx="42" cy="27" r="5.6" fill="{NAVY}"/>
+            <circle cx="23.8" cy="25" r="1.9" fill="#FFFFFF"/><circle cx="43.8" cy="25" r="1.9" fill="#FFFFFF"/>
+            <polyline points="21,41 27,41 30,35.5 34,47 37,41 43,41" fill="none" stroke="{NAVY}"
+              stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <div><div class="nama">Wiki Pulse</div><div class="ket">Wikipedia Indonesia</div></div>
         </div>""")
@@ -783,7 +798,7 @@ def halaman_pantauan(akhir):
               <div class="judul"><a href="{link_wiki(top['judul'])}" target="_blank">{judul_rapi(top['judul'])}</a></div>
               <div class="fakta">
                 <div><span>Pageviews jam ini</span><b>{angka(top['views'])}</b></div>
-                <div><span>Topik</span><b>{nama_topik(tp) if tp in TOPIK else 'Umum'}</b></div>
+                <div><span>Topik</span><b>{nama_topik(tp) if tp in TOPIK else 'Lainnya'}</b></div>
                 <div><span>Topik vs biasanya</span><b>{rasio}</b></div>
               </div>
               {garis_mini(jejak['views'].tolist(), TINTA, tinggi=40, isi=False) if len(jejak) >= 2 else ''}
@@ -878,7 +893,7 @@ def halaman_pantauan(akhir):
         rows = "".join(
             f"<tr><td class='no'>{i + 1}</td><td class='judul'><a href='{link_wiki(r['judul'])}' target='_blank'>"
             f"{judul_rapi(r['judul'])}</a></td><td><span class='topik'><i style='background:{warna_topik(r['topik'])}'></i>"
-            f"{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Umum'}</span></td>"
+            f"{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Lainnya'}</span></td>"
             f"<td class='angka'>{angka(r['views'])}</td></tr>"
             for i, r in artikel.head(10).iterrows())
         tampil_html(f"""
@@ -1038,7 +1053,7 @@ def panel_kesehatan_data(akhir):
         baris_idwiki = float(log["baris_idwiki"].iloc[-1]) if len(log) else None
         pemrosesan = pd.to_datetime(log["diproses_pada"], errors="coerce").max() if len(log) else None
 
-        if umur_menit <= 180:
+        if umur_menit <= 240:
             status_segar = "Segar"
         elif umur_menit <= 360:
             status_segar = "Terlambat"
@@ -1057,14 +1072,14 @@ def panel_kesehatan_data(akhir):
             + "</div>"
         )
         if len(hilang):
-            daftar_hilang = ", ".join(tanggal_id(pd.Timestamp(t), jam=True, pendek=True) for t in hilang[:8])
+            daftar_hilang = ", ".join(tanggal_id(pd.Timestamp(t) + timedelta(hours=7), jam=True, pendek=True) for t in hilang[:8])
             tambahan = f" dan {len(hilang) - 8} jam lainnya" if len(hilang) > 8 else ""
             st.warning(f"Terdapat {len(hilang)} jam tanpa catatan ETL dalam jendela 48 jam: {daftar_hilang}{tambahan}.")
         else:
             st.success("Tidak ditemukan jam yang hilang dalam jendela pemeriksaan 48 jam.")
         st.caption(
             "Pemeriksaan menggunakan etl_log dan waktu database. Status Segar berarti "
-            "data terbaru berumur maksimal 180 menit; ini mengukur keterkinian data, "
+            "data terbaru berumur maksimal 240 menit (Wikimedia biasanya menerbitkan data sekitar 3 jam setelah jamnya berakhir); ini mengukur keterkinian data, "
             "bukan keberhasilan seluruh task Airflow."
         )
 
@@ -1256,7 +1271,7 @@ def halaman_perkiraan(evaluasi):
   *Linear Regression*, dan *Gradient Boosted Trees*. Angka utama memakai model yang paling sedikit meleset
   untuk topik terpilih.
 - **Keterbatasan:** topik yang dipicu berita (bencana, olahraga, hukum) sulit diperkirakan karena
-  kejadiannya mendadak. Kejadian seperti itu ditangkap oleh halaman Pantauan per jam.
+  kejadiannya mendadak. Kejadian seperti itu ditangkap oleh halaman Topik & Lonjakan.
 """)
 
 
@@ -1507,7 +1522,7 @@ def render_overview_artikel_wikipedia(data: dict, topik_dataset: str):
         kategori_html = f"<span>{description}</span>"
         kategori_label = "Deskripsi Wikipedia"
     else:
-        fallback_topik = html.escape(nama_topik(topik_dataset) if topik_dataset in TOPIK else "Umum")
+        fallback_topik = html.escape(nama_topik(topik_dataset) if topik_dataset in TOPIK else "Lainnya")
         kategori_html = f"<span>Topik Wiki Pulse: {fallback_topik}</span>"
         kategori_label = "Kategori"
 
@@ -1702,7 +1717,7 @@ def halaman_overview(akhir):
                   <div class="judul"><a href="{link_wiki(top['judul'])}" target="_blank" rel="noopener noreferrer">{judul_rapi(top['judul'])}</a></div>
                   <div class="fakta">
                     <div><span>Pageviews</span><b>{angka(top['views'])}</b></div>
-                    <div><span>Topik</span><b>{nama_topik(topik_utama) if topik_utama in TOPIK else 'Umum'}</b></div>
+                    <div><span>Topik</span><b>{nama_topik(topik_utama) if topik_utama in TOPIK else 'Lainnya'}</b></div>
                     <div><span>Topik vs biasanya</span><b>{rasio_utama}</b></div>
                   </div>
                   {garis_mini(jejak_utama['views'].tolist(), TINTA, tinggi=40, isi=False) if len(jejak_utama) >= 2 else ''}
@@ -1753,7 +1768,7 @@ def halaman_overview(akhir):
 
 def halaman_topic_analytics(akhir):
     """Analisis perbandingan, tren panjang, distribusi dan pola musiman topik."""
-    judul_halaman("Tren & Topik", "Membandingkan perhatian antar-topik dari aktivitas per jam hingga histori harian sejak 2020.")
+    judul_halaman("Topik & Lonjakan", "Membandingkan perhatian antar-topik dari aktivitas per jam hingga histori harian sejak 2020.")
     if not tabel_ada("fact_topik_daily"):
         st.info("Histori harian belum tersedia. Jalankan DAG histori dan forecasting terlebih dahulu.")
         return
@@ -1964,7 +1979,7 @@ def halaman_article_explorer(akhir):
         else:
             rows = "".join(
                 f"<tr><td><a href='{link_wiki(r['judul'])}' target='_blank'>{judul_rapi(r['judul'])}</a></td>"
-                f"<td>{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Umum'}</td>"
+                f"<td>{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Lainnya'}</td>"
                 f"<td class='angka'>{angka(r['puncak_views'])}</td><td class='angka'>{angka(r['jumlah_catatan'])}</td></tr>"
                 for _, r in hasil_cari.head(20).iterrows()
             )
@@ -1980,7 +1995,7 @@ def halaman_article_explorer(akhir):
             tampil_html(judul_kartu("10 artikel teratas", "Peringkat pada snapshot jam terakhir."))
             rows = "".join(
                 f"<tr><td class='no'>{i + 1}</td><td><a href='{link_wiki(r['judul'])}' target='_blank'>{judul_rapi(r['judul'])}</a></td>"
-                f"<td>{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Umum'}</td><td class='angka'>{angka(r['views'])}</td></tr>"
+                f"<td>{nama_topik(r['topik']) if r['topik'] in TOPIK else 'Lainnya'}</td><td class='angka'>{angka(r['views'])}</td></tr>"
                 for i, (_, r) in enumerate(artikel_terbaru.head(10).iterrows())
             )
             tampil_html("<table class='tabel'><thead><tr><th>#</th><th>Artikel</th><th>Topik</th><th class='kanan'>Pageviews</th></tr></thead>"
@@ -2043,7 +2058,8 @@ def halaman_article_explorer(akhir):
     st.caption(
         "Catatan cakupan: fact_artikel_hourly berisi artikel bertopik dan artikel teratas yang terpantau, "
         "bukan arsip lengkap seluruh artikel Wikipedia. Ranking perubahan menggunakan rerata snapshot yang tersedia "
-        "dan mensyaratkan sedikitnya enam catatan pada masing-masing periode 24 jam."
+        "dan mensyaratkan sedikitnya enam catatan pada masing-masing periode 24 jam. "
+        "Artikel bertema dewasa dan judi tidak ditampilkan namanya, tetapi tetap ikut dihitung dalam total."
     )
 
 
