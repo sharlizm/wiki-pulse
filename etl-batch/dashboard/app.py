@@ -1102,7 +1102,9 @@ def panel_kesehatan_data(akhir):
         waktu_db = query("SELECT NOW() AT TIME ZONE 'UTC' AS sekarang_utc")
         sekarang = pd.Timestamp(waktu_db["sekarang_utc"].iloc[0])
         akhir_ts = pd.Timestamp(akhir)
-        umur_menit = max(0.0, (sekarang - akhir_ts).total_seconds() / 60)
+        # Data berlabel jam 16.00 berisi kunjungan 16.00-17.00, jadi umurnya dihitung dari
+        # akhir jam itu (17.00), bukan dari awalnya.
+        umur_menit = max(0.0, (sekarang - (akhir_ts + timedelta(hours=1))).total_seconds() / 60)
 
         recorded = log["jam_utc"] if len(log) else []
         ekspektasi, hilang = hourly_data_gaps(akhir_ts, recorded, window_hours=48)
@@ -1121,7 +1123,7 @@ def panel_kesehatan_data(akhir):
         tampil_html(
             "<div class='grid-metrik'>"
             + kartu_metrik("Status data", status_segar, "",
-                           f"Data terakhir berumur {angka(umur_menit, 0)} menit")
+                           f"Data jam terakhir selesai {angka(umur_menit, 0)} menit lalu")
             + kartu_metrik("Cakupan 48 jam", angka(cakupan, 1), "%",
                            f"{len(ekspektasi) - len(hilang)} dari 48 jam tersedia")
             + kartu_metrik("Baris sumber terakhir", angka(baris_total), "",
@@ -1137,7 +1139,7 @@ def panel_kesehatan_data(akhir):
             st.success("Tidak ditemukan jam yang hilang dalam jendela pemeriksaan 48 jam.")
         st.caption(
             "Pemeriksaan menggunakan etl_log dan waktu database. Status Segar berarti "
-            "data terbaru berumur maksimal 240 menit (Wikimedia biasanya menerbitkan data sekitar 3 jam setelah jamnya berakhir); ini mengukur keterkinian data, "
+            "jam data terbaru berakhir paling lama 240 menit lalu (Wikimedia biasanya menerbitkan data sekitar 3 jam setelah jamnya berakhir); ini mengukur keterkinian data, "
             "bukan keberhasilan seluruh task Airflow."
         )
 
@@ -1559,11 +1561,15 @@ def ambil_overview_wikipedia(judul: str) -> dict:
                     rendah = nama.casefold()
                     # Lewati kategori teknis/pemeliharaan (mis. "Artikel dengan pranala luar
                     # nonaktif", "1000 artikel penting Wikipedia"); yang dipakai kategori isi.
-                    if not nama or rendah.startswith(("artikel", "halaman", "templat", "pages")) or any(
-                        k in rendah for k in (
-                            "rintisan", "semua artikel", "pemeliharaan", "wikipedia", "wikidata",
-                            "pranala", "cs1", "galat", "koordinat", "parameter", "artikel penting",
-                        )):
+                    # Juga lewati label teknis berbahasa Inggris (mis. "Australian place articles
+                    # with no population year") dan kategori yang sama dengan judul artikelnya.
+                    if (not nama or rendah == judul_asli.casefold()
+                            or rendah.startswith(("artikel", "halaman", "templat", "pages"))
+                            or re.search(r"\b(articles?|pages?|templates?|with no|using|use (dmy|mdy))\b", rendah)
+                            or any(k in rendah for k in (
+                                "rintisan", "semua artikel", "pemeliharaan", "wikipedia", "wikidata",
+                                "pranala", "cs1", "galat", "koordinat", "parameter", "artikel penting",
+                            ))):
                         continue
                     nama_kategori.append(nama)
                 hasil["categories"] = list(dict.fromkeys(nama_kategori))[:3]
